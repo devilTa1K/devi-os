@@ -1,0 +1,98 @@
+//! Window geometry and z-order. Kept independent of VGA for host tests.
+pub const HOME:usize=0;
+pub const TERM:usize=1;
+pub const NOTES:usize=2;
+pub const CALC:usize=3;
+pub const SYSTEM:usize=4;
+pub const AUDIT:usize=5;
+pub const COUNT:usize=6;
+pub const DOCK:i32=278;
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub struct Rect {pub x:i32,pub y:i32,pub w:i32,pub h:i32}
+impl Rect {
+    pub const fn new(x:i32,y:i32,w:i32,h:i32)->Self { Self{x,y,w,h} }
+    pub fn has(self,x:i32,y:i32)->bool {
+        x>=self.x && x<self.x+self.w && y>=self.y && y<self.y+self.h
+    }
+}
+
+pub const DEFAULT:[Rect;COUNT]=[
+    Rect::new(232,166,560,384), Rect::new(96,87,832,526),
+    Rect::new(130,147,610,328), Rect::new(566,116,326,424),
+    Rect::new(100,98,436,356), Rect::new(425,184,474,390),
+];
+
+#[derive(Clone,Copy)]
+pub struct Window {pub size:Rect,pub max:bool,pub open:bool,pub hidden:bool}
+impl Window {
+    pub fn bounds(self)->Rect {
+        if self.max {Rect::new(12,48,1000,630)} else {self.size}
+    }
+    pub fn visible(self)->bool { self.open && !self.hidden }
+}
+pub struct Windows {
+    pub items:[Window;COUNT],pub order:[usize;COUNT],
+    drag:Option<(usize,i32,i32,bool)>,
+}
+
+impl Windows {
+    pub const fn new()->Self {
+        let mut items=[Window{size:DEFAULT[0],max:false,open:false,hidden:false};COUNT];
+        let mut i=0;
+        while i<COUNT { items[i].size=DEFAULT[i]; i+=1; }
+        Self{items,order:[5,4,3,2,1,0],drag:None}
+    }
+    pub fn focus(&self)->Option<usize> {
+        self.order.iter().rev().copied().find(|&i| self.items[i].visible())
+    }
+    pub fn raise(&mut self,id:usize) {
+        let i=self.order.iter().position(|&v| v==id).unwrap();
+        self.order[i..].rotate_left(1);
+        self.items[id].open=true;
+        self.items[id].hidden=false;
+    }
+    pub fn hit(&self,x:i32,y:i32)->Option<usize> {
+        self.order.iter().rev().copied().find(|&i| {
+            let w=self.items[i]; w.visible() && w.bounds().has(x,y)
+        })
+    }
+    pub fn begin(&mut self,id:usize,x:i32,y:i32,resize:bool) {
+        let r=self.items[id].size;
+        if !self.items[id].max {
+            self.drag=Some(if resize {(id,x-r.w,y-r.h,true)} else {(id,x-r.x,y-r.y,false)});
+        }
+    }
+    pub fn end(&mut self) { self.drag=None; }
+    pub fn held(&mut self,x:i32,y:i32)->bool {
+        let Some((id,dx,dy,resize))=self.drag else {return false;};
+        let r=&mut self.items[id].size;
+        if resize {
+            r.w=(x-dx).clamp(DEFAULT[id].w,1024-r.x);
+            r.h=(y-dy).clamp(DEFAULT[id].h,690-r.y);
+        } else {
+            r.x=(x-dx).clamp(0,1024-r.w);
+            r.y=(y-dy).clamp(40,690-r.h);
+        }
+        true
+    }
+}
+
+#[test]
+fn stacking_and_drag_limits() {
+    let mut w=Windows::new();
+    w.raise(HOME); w.raise(CALC);
+    assert_eq!(w.hit(600,210),Some(CALC));
+    w.items[CALC].hidden=true;
+    assert_eq!(w.hit(600,210),Some(HOME));
+    w.begin(HOME,240,174,false);
+    w.held(0,0); w.end();
+    assert_eq!(w.items[HOME].size,Rect::new(0,40,560,384));
+    w.begin(HOME,560,424,true);
+    w.held(1100,900); w.end();
+    assert_eq!(w.items[HOME].size,Rect::new(0,40,1024,650));
+    w.items[HOME].max=true;
+    assert_eq!(w.items[HOME].bounds().w,1000);
+    w.items[HOME].max=false;
+    assert_eq!(w.items[HOME].bounds().w,1024);
+    assert!(!w.held(1,1));
+}

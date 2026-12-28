@@ -2,7 +2,6 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use lazy_static::lazy_static;
 use pic8259::ChainedPics;
 use spin::Mutex;
-use x86_64::instructions::port::Port;
 use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame};
 use x86_64::VirtAddr;
 
@@ -19,6 +18,7 @@ pub static PICS: Mutex<ChainedPics> =
 pub enum InterruptIndex {
     Timer = PIC_1_OFFSET,
     Keyboard,
+    Mouse = PIC_2_OFFSET + 4,
 }
 
 impl InterruptIndex {
@@ -49,6 +49,7 @@ lazy_static! {
                 .set_handler_addr(VirtAddr::new(timer_entry as *const () as usize as u64));
         }
         idt[InterruptIndex::Keyboard.as_u8()].set_handler_fn(keyboard_interrupt_handler);
+        idt[InterruptIndex::Mouse.as_u8()].set_handler_fn(mouse_interrupt_handler);
         // SAFETY: syscall_entry is a naked function that preserves every
         // register except rax and ends with iretq, as a gate must.
         unsafe {
@@ -136,17 +137,18 @@ extern "C" fn timer_handler(current_rsp: u64) -> u64 {
         PICS.lock().notify_end_of_interrupt(InterruptIndex::Timer.as_u8());
     }
 
+    if ticks % 12 == 0 { crate::mouse::redraw(); }
     crate::scheduler::switch(current_rsp)
 }
 
-extern "x86-interrupt" fn keyboard_interrupt_handler(_stack_frame: InterruptStackFrame) {
-    let mut port = Port::new(0x60);
-    // SAFETY: 0x60 is the PS/2 controller data port. Reading it fetches the
-    // scancode and clears the interrupt. We only queue it; the keyboard
-    // task does the decoding.
-    let scancode: u8 = unsafe { port.read() };
-    crate::task::keyboard::add_scancode(scancode);
+extern "x86-interrupt" fn mouse_interrupt_handler(_frame: InterruptStackFrame) {
+    crate::mouse::interrupt();
+    // SAFETY: acknowledge the current slave IRQ and its cascade.
+    unsafe { PICS.lock().notify_end_of_interrupt(InterruptIndex::Mouse.as_u8()); }
+}
 
+extern "x86-interrupt" fn keyboard_interrupt_handler(_stack_frame: InterruptStackFrame) {
+    crate::mouse::interrupt();
     // SAFETY: we are ending the keyboard interrupt we are handling.
     unsafe {
         PICS.lock().notify_end_of_interrupt(InterruptIndex::Keyboard.as_u8());

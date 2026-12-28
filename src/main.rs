@@ -35,6 +35,15 @@ mod services;
 mod disk;
 mod shell;
 mod desktop;
+mod video;
+mod font;
+mod canvas;
+mod gui;
+mod windows;
+mod pointer;
+mod mouse;
+#[path = "../user/hello/src/math.rs"]
+mod math;
 mod net;
 mod task;
 
@@ -53,6 +62,10 @@ const INPUT_COL: usize = 4;
 
 fn put_char(row: usize, col: usize, ch: u8, color: u8) {
     if row >= ROWS || col >= COLS {
+        return;
+    }
+    if video::active() {
+        video::put(row * COLS + col, ch, color);
         return;
     }
     if desktop::redirect(row * COLS + col, ch, color) { return; }
@@ -257,6 +270,7 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
     #[cfg(feature = "notes-disk")]
     services::mount();
 
+    video::prepare(&mut mapper, &mut frame_allocator, nx);
     memory::install(mapper, frame_allocator);
     memory::record_kernel_p4();
     memory::frame_selftest();
@@ -303,6 +317,7 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
     unsafe {
         interrupts::PICS.lock().initialize();
     }
+    mouse::init();
     x86_64::instructions::interrupts::enable();
 
     let mut executor = task::executor::Executor::new();
@@ -310,6 +325,7 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
     shell::init();
     input::init();
     executor.spawn(task::Task::new(task::keyboard::print_keypresses()));
+    executor.spawn(task::Task::new(mouse::run()));
     executor.run()
 }
 

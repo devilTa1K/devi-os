@@ -26,6 +26,13 @@ jobs:
           rustc +nightly --edition 2021 --test src/net.rs -o "$env:RUNNER_TEMP/net.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP/net.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($test in @("pointer", "windows")) {
+            rustc +nightly --edition 2021 --test "src/$test.rs" -o "$env:RUNNER_TEMP/$test.exe"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            & "$env:RUNNER_TEMP/$test.exe"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - name: Build all user images and kernel
         shell: pwsh
         run: |

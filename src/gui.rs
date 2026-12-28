@@ -1,0 +1,470 @@
+//! Single-CPU desktop compositor. Only executor tasks touch UI state.
+//! Interrupts publish events and console cells, never take the UI locks.
+use crate::{canvas::{Canvas,Color,blend}, windows::*, pointer::Motion, video::{self,W,H}};
+use crossbeam_queue::ArrayQueue;
+use spin::Mutex;
+
+const INK:Color=0xf1f5fd;
+const MUTED:Color=0xa4b6cc;
+const SURFACE:Color=0x121e30;
+const PANEL:Color=0x203047;
+const MINT:Color=0x62eed3;
+const ACCENT:[Color;COUNT]=[MINT,0x89bbff,0xffcd75,0xff907d,0xb4a1ff,0x67dfaf];
+const NAME:[&[u8];COUNT]=[b"Workspace",b"Terminal",b"Notes",b"Calculator",b"System",b"Audit"];
+const KEYS:&[u8;20]=b"C%</789*456-123+0===";
+static FRAME:Mutex<Canvas>=Mutex::new(Canvas([0;W*H]));
+static UI:Mutex<Ui>=Mutex::new(Ui::new());
+
+fn wallpaper(c:&mut Canvas) {
+    // Twilight sky with a setting sun and layered ridgelines.
+    for y in 0..554 {
+        let color=if y<360 {blend(0x09162e,0x325475,y*256/360)}
+            else {blend(0x325475,0xeb9b84,(y-360)*256/194)};
+        c.fill(0,y as i32,1024,1,color);
+    }
+    let mut seed=7123u32;
+    for _ in 0..132 {
+        seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let x=(seed%1024) as i32;
+        let y=((seed>>16)%318) as i32;
+        c.fill(x,y,1+(seed&1) as i32,1,0x9fb9cc);
+    }
+    c.round(756,245,174,174,87,0xffc598);
+    for y in (340..419).step_by(9) { c.fill(744,y,200,2,0x496381); }
+    // Each layer covers the next row below it, including the bottom edge.
+    for (points,color) in [
+        ([416,369,413,334,470,403,458,353,412,456,408,461,416,383,411,352,401],0x354768),
+        ([414,435,384,458,486,452,495,486,508,457,416,483,516,454,502,446,387],0x233957),
+        ([477,498,531,476,534,562,517,578,557,591,545,575,527,512,465,509,453],0x162a44),
+        ([518,572,602,558,624,588,639,617,656,610,654,609,584,558,601,546,521],0x0b192c),
+    ] {
+        for k in 0..16 {
+            for dx in 0..64 {
+                let y=points[k]+(points[k+1]-points[k])*dx/64;
+                c.fill(k as i32*64+dx,y,1,768-y,color);
+            }
+        }
+    }
+}
+
+fn icon(c:&mut Canvas,id:usize,x:i32,y:i32) {
+    let col=ACCENT[id];
+    c.round(x,y,42,42,11,col);
+    let dark=0x112139;
+    match id {
+        HOME => for a in [10,23] { for b in [10,23] { c.round(x+a,y+b,9,9,2,dark); } },
+        TERM => {
+            c.line(x+9,y+13,x+17,y+21,dark); c.line(x+17,y+21,x+9,y+29,dark);
+            c.fill(x+21,y+28,12,2,dark);
+        }
+        NOTES => {
+            c.round(x+11,y+8,21,26,3,dark);
+            for v in [14,20,26] {c.fill(x+15,y+v,if v==26 {7} else {13},2,col);}
+        }
+        CALC => {
+            c.fill(x+8,y+13,10,2,dark); c.fill(x+12,y+9,2,10,dark);
+            c.fill(x+24,y+13,10,2,dark);
+            c.line(x+9,y+24,x+16,y+31,dark); c.line(x+9,y+31,x+16,y+24,dark);
+            c.fill(x+24,y+25,10,2,dark); c.fill(x+24,y+30,10,2,dark);
+        }
+        SYSTEM => for (i,h) in [9,18,13,24].iter().enumerate() {
+            c.round(x+9+i as i32*7,y+33-*h,4,*h,2,dark);
+        },
+        _ => {
+            c.round(x+9,y+9,24,21,6,dark);
+            for i in 0..6 { c.fill(x+11+i*2,y+29+i,20-i*4,1,dark); }
+            c.line(x+14,y+20,x+18,y+24,col); c.line(x+18,y+24,x+27,y+15,col);
+        }
+    }
+}
+
+struct Ui {
+    windows:Windows,
+    x:i32, y:i32, buttons:u8,
+    slot:u8, note:[u8;64], len:usize, dirty:bool, notice:&'static [u8],
+    expression:[u8;28], count:usize, result:bool, error:bool,
+    last_tick:u64,
+}
+impl Ui {
+    const fn new()->Self {
+        Self{windows:Windows::new(),x:512,y:384,buttons:0,slot:0,note:[0;64],len:0,
+            dirty:false,notice:b"",expression:[0;28],count:0,result:false,error:false,last_tick:0}
+    }
+
+    fn load_note(&mut self,id:u8) {
+        self.slot=id;
+        self.note=[0;64];
+        self.note[0]=id+b'1';
+        self.len=crate::services::read(&mut self.note).unwrap_or(0);
+        self.dirty=false;
+        self.notice=b"";
+        crate::audit::record(crate::audit::SERVICE,0,9);
+    }
+
+    fn save(&mut self) {
+        let mut packet=[0;64];
+        packet[0]=b'1'+self.slot;
+        packet[1..1+self.len].copy_from_slice(&self.note[..self.len]);
+        let ok=x86_64::instructions::interrupts::without_interrupts(||
+            crate::services::write(&packet[..1+self.len]).is_some());
+        if ok {
+            crate::audit::record(crate::audit::SERVICE,0,10);
+            self.dirty=false;
+            self.notice=if cfg!(feature="notes-disk") { b"Saved on disk" } else { b"Saved in RAM" };
+        } else { self.notice=b"Write failed"; }
+    }
+
+    fn launch(&mut self,id:usize) {
+        if id==NOTES && !self.dirty {self.load_note(self.slot);}
+        self.windows.raise(id);
+    }
+
+    fn calc(&mut self,b:u8) {
+        self.error=false;
+        match b {
+            b'C' | b'c' => { self.count=0; self.result=false; }
+            b'<' | 8 => { self.count=self.count.saturating_sub(1); self.result=false; }
+            b'=' | 10 => {
+                if let Some(n)=crate::math::calculate(&self.expression[..self.count]) {
+                    let mut tmp=[0;20];
+                    let digits=crate::math::decimal(n,&mut tmp);
+                    self.count=digits.len();
+                    self.expression[..self.count].copy_from_slice(digits);
+                    self.result=true;
+                } else { self.error=true; }
+            }
+            b'0'..=b'9'|b'+'|b'-'|b'*'|b'/'|b'%' => {
+                if self.result && b.is_ascii_digit() { self.count=0; }
+                self.result=false;
+                if self.count<self.expression.len() {
+                    self.expression[self.count]=b;
+                    self.count+=1;
+                }
+            }
+            _=>{}
+        }
+    }
+
+    fn key(&mut self,c:char)->bool {
+        if c=='\u{1b}' {
+            let terminal=self.windows.focus()==Some(TERM);
+            self.windows.end();
+            self.launch(TERM);
+            return !terminal;
+        }
+        match self.windows.focus() {
+            Some(TERM)=>return false,
+            Some(CALC) if c.is_ascii()=>self.calc(c as u8),
+            Some(NOTES)=>match c {
+                '\n'=>self.save(),
+                '\u{8}' if self.len>0=>{self.len-=1; self.dirty=true; self.notice=b"";}
+                c if c.is_ascii() && !c.is_ascii_control() && self.len<63=>{
+                    self.note[self.len]=c as u8; self.len+=1;
+                    self.dirty=true; self.notice=b"";
+                }
+                _=>{}
+            }
+            _=>match c.to_ascii_lowercase() {
+                '1'|'h'=>self.launch(HOME), '2'|'s'=>self.launch(SYSTEM),
+                '3'|'a'=>self.launch(AUDIT), 'c'=>self.launch(CALC),
+                't'=>self.launch(TERM), 'n'=>self.launch(NOTES), _=>{}
+            }
+        }
+        true
+    }
+
+    fn press(&mut self) {
+        let (x,y)=(self.x,self.y);
+        if (696..756).contains(&y) && (DOCK..DOCK+78*COUNT as i32).contains(&x) {
+            let id=((x-DOCK)/78) as usize;
+            if self.windows.focus()==Some(id) {self.windows.items[id].hidden=true;}
+            else {self.launch(id);}
+            return;
+        }
+        let Some(id)=self.windows.hit(x,y) else {return;};
+        self.windows.raise(id);
+        let r=self.windows.items[id].bounds();
+        let (u,v)=(x-r.x,y-r.y);
+        if v<40 {
+            let win=&mut self.windows.items[id];
+            if u>=r.w-37 {
+                if id==NOTES && self.dirty { self.notice=b"Save or revert first"; return; }
+                win.open=false;
+            } else if u>=r.w-70 {win.max=!win.max;}
+            else if u>=r.w-103 {win.hidden=true;}
+            else {self.windows.begin(id,x,y,false);}
+            return;
+        }
+        if u>=r.w-21 && v>=r.h-21 { self.windows.begin(id,x,y,true); return; }
+        let (u,v)=(u-(r.w-DEFAULT[id].w)/2,v-(r.h-DEFAULT[id].h)/2);
+        match id {
+            HOME=>{
+                for i in 0..6 {
+                    if tile(i).has(u,v) {
+                        if i==5 {
+                            self.windows.items[HOME].hidden=true;
+                        } else { self.launch(i+1); }
+                        break;
+                    }
+                }
+            }
+            CALC=>{
+                for i in 0..20 {
+                    if button(i).has(u,v) {self.calc(KEYS[i]);break;}
+                }
+            }
+            NOTES=>{
+                for i in 0..6 {
+                    if Rect::new(18,56+i*42,107,36).has(u,v) {
+                        if self.dirty {self.notice=b"Save or revert first";}
+                        else {self.load_note(i as u8);}
+                        return;
+                    }
+                }
+                if Rect::new(468,255,116,40).has(u,v) {self.save();}
+                if Rect::new(339,255,116,40).has(u,v) {self.load_note(self.slot);}
+            }
+            _=>{}
+        }
+    }
+
+    fn event(&mut self,e:Motion)->bool {
+        self.x=(self.x+e.dx).clamp(0,W as i32-1);
+        self.y=(self.y+e.dy).clamp(0,H as i32-1);
+        let changed=e.buttons^self.buttons;
+        self.buttons=e.buttons;
+        if crate::shell::auth_prompt() {
+            self.windows.end();
+            self.windows.raise(TERM);
+            return changed!=0;
+        }
+        if changed&2!=0 && e.buttons&2!=0 {
+            self.windows.end();
+            self.launch(HOME);
+            return true;
+        }
+        if changed&1!=0 {
+            if e.buttons&1!=0 {self.press();} else {self.windows.end();}
+            return true;
+        }
+        e.buttons&1!=0 && self.windows.held(self.x,self.y)
+    }
+}
+
+fn tile(i:usize)->Rect {
+    Rect::new(22+174*(i%3) as i32,75+133*(i/3) as i32,164,119)
+}
+fn button(i:usize)->Rect {
+    Rect::new(19+73*(i%4) as i32,115+59*(i/4) as i32,68,53)
+}
+
+fn terminal(c:&mut Canvas,x:i32,y:i32) {
+    c.fill(x+12,y+46,808,458,0x080f1c);
+    for row in 0..25 {
+        for column in 0..80 {
+            let [mut ch,fg]=video::cell(row*80+column);
+            if ch==b' ' || ch==0 {continue;}
+            ch=match ch { 0xcd=>b'-',0xba=>b'|',128..=255=>b'+', _=>ch };
+            let col=match fg&15 {12=>0xff837e,11=>MINT,10=>0x90e59c,15=>INK,_=>MUTED};
+            c.text(x+16+column as i32*10,y+50+row as i32*18,&[ch],col);
+        }
+    }
+}
+
+impl Ui {
+    fn window(&self,c:&mut Canvas,id:usize) {
+        let win=self.windows.items[id];
+        let r=win.bounds();
+        let (x,y,w,h)=(r.x,r.y,r.w,r.h);
+        let active=self.windows.focus()==Some(id);
+        let col=if active {ACCENT[id]} else {MUTED};
+        c.round(x+3,y+7,w,h,16,0x09121f);
+        c.round(x,y,w,h,15,if active {0x47617a} else {0x2b3d58});
+        c.round(x+1,y+1,w-2,h-2,14,SURFACE);
+        c.round(x+2,y+2,w-4,38,13,if active {PANEL} else {0x18253a});
+        c.round(x+17,y+15,10,10,5,col);
+        c.text(x+39,y+11,NAME[id],INK);
+        c.fill(x+w-93,y+24,12,2,MUTED);
+        c.fill(x+w-60,y+15,12,12,MUTED);
+        c.fill(x+w-58,y+17,8,8,PANEL);
+        c.line(x+w-27,y+15,x+w-17,y+25,0xff998c);
+        c.line(x+w-17,y+15,x+w-27,y+25,0xff998c);
+        if !win.max {
+            c.line(x+w-17,y+h-8,x+w-8,y+h-17,MUTED);
+            c.line(x+w-12,y+h-7,x+w-7,y+h-12,MUTED);
+        }
+        let x=x+(w-DEFAULT[id].w)/2;
+        let y=y+(h-DEFAULT[id].h)/2;
+        match id {
+            HOME=>{
+                for i in 0..6 {
+                    let t=tile(i);
+                    let (u,v)=(x+t.x,y+t.y);
+                    c.round(u,v,t.w,t.h,12,PANEL);
+                    if i==5 {
+                        c.line(u+68,v+39,u+82,v+53,MINT);
+                        c.line(u+82,v+53,u+96,v+39,MINT);
+                    } else { icon(c,i+1,u+61,v+21); }
+                    let label=if i==5 { &b"Hide menu"[..] } else {NAME[i+1]};
+                    c.text(u+82-label.len() as i32*5,v+77,label,INK);
+                }
+                c.text(x+23,y+349,b"Right-click: menu     Esc: terminal",MUTED);
+            }
+            TERM=>terminal(c,x,y),
+            CALC=>{
+                c.round(x+19,y+51,287,53,10,0x080f1c);
+                let label=if self.error { &b"Invalid or overflow"[..] }
+                    else if self.count==0 { &b"0"[..] } else { &self.expression[..self.count] };
+                c.text(x+302-label.len() as i32*10,y+68,label,if self.error {ACCENT[CALC]} else {INK});
+                for i in 0..18 {
+                    let b=button(i);
+                    let bw=if i==17 {214} else {b.w};
+                    c.round(x+b.x,y+b.y,bw,b.h,9,if i==17 {MINT} else {PANEL});
+                    let fg=if i==17 {SURFACE} else if i<4 || i%4==3 {ACCENT[CALC]} else {INK};
+                    c.text(x+b.x+bw/2-5,y+b.y+17,&KEYS[i..i+1],fg);
+                }
+            }
+            NOTES=>{
+                for i in 0..6 {
+                    let v=y+56+i*42;
+                    let chosen=i as u8==self.slot;
+                    c.round(x+18,v,107,36,7,if chosen {0x423b32} else {PANEL});
+                    c.text(x+33,v+9,b"Note",INK);
+                    c.number(x+87,v+9,i as u64+1,if chosen {ACCENT[NOTES]} else {MUTED});
+                }
+                c.text(x+151,y+63,crate::services::status(),MUTED);
+                c.round(x+147,y+97,437,104,9,0x080f1c);
+                for (j,row) in self.note[..self.len].chunks(40).enumerate() {
+                    c.text(x+162,y+113+j as i32*24,row,INK);
+                }
+                c.fill(x+162+(self.len%40) as i32*10,y+113+(self.len/40) as i32*24,2,18,ACCENT[NOTES]);
+                let label=if !self.notice.is_empty() {self.notice}
+                    else if self.dirty {b"Unsaved changes"} else {b"Shared notes  /  Enter to save"};
+                c.text(x+151,y+215,label,ACCENT[NOTES]);
+                c.number(x+152,y+265,self.len as u64,INK);
+                c.text(x+175,y+265,b"/ 63",MUTED);
+                c.round(x+339,y+255,116,40,8,PANEL);
+                c.text(x+367,y+266,b"Revert",INK);
+                c.round(x+468,y+255,116,40,8,ACCENT[NOTES]);
+                c.text(x+506,y+266,b"Save",SURFACE);
+            }
+            SYSTEM=>{
+                let (total,live)=crate::scheduler::thread_stats();
+                for (k,(label,value)) in [
+                    (&b"Threads started"[..],total as u64), (b"Live threads",live as u64),
+                    (b"Reaped",crate::scheduler::reaped_total()),
+                    (b"Free frames",crate::memory::frames_free() as u64),
+                    (b"Timer ticks",crate::interrupts::ticks()),
+                ].iter().enumerate(){
+                    let v=y+62+k as i32*43;
+                    c.text(x+26,v,label,MUTED); c.number(x+267,v,*value,INK);
+                    c.fill(x+25,v+30,385,1,PANEL);
+                }
+                c.text(x+26,y+291,crate::services::status(),MINT);
+                c.text(x+26,y+319,b"1024 x 768    XRGB    QEMU VGA",MUTED);
+            }
+            _=>{
+                c.text(x+24,y+53,b"RECENT EVENTS                    NEWEST",MUTED);
+                for j in 0..11 {
+                    if let Some((line,warning))=crate::audit::newest_line(j) {
+                        let v=y+80+j as i32*26;
+                        if j%2==0 {c.round(x+17,v,440,25,4,PANEL);}
+                        c.text(x+27,v+3,&line,if warning {ACCENT[CALC]} else {INK});
+                        if warning {c.text(x+362,v+3,b"REVIEW",ACCENT[CALC]);}
+                    }
+                }
+            }
+        }
+    }
+
+    fn draw(&self,c:&mut Canvas) {
+        wallpaper(c);
+        c.fill(0,0,1024,36,0x09121f);
+        c.line(18,10,26,24,MINT); c.line(26,24,34,10,MINT);
+        c.line(23,10,29,19,INK);
+        c.text(49,9,b"DevilTalk",INK);
+        if let Some(id)=self.windows.focus() {
+            c.fill(160,9,1,18,0x465974);
+            c.text(180,9,NAME[id],ACCENT[id]);
+        }
+        c.text(724,9,if crate::mouse::enabled() {b"PS/2 online"} else {b"Keyboard"},MUTED);
+        c.text(874,9,b"UP",MUTED);
+        c.number(909,9,crate::interrupts::ticks()/18,INK);
+        for &id in &self.windows.order {
+            if self.windows.items[id].visible() {self.window(c,id);}
+        }
+        c.round(DOCK-8,691,484,71,20,0x32435a);
+        c.round(DOCK-7,692,482,69,19,0x111c2d);
+        for id in 0..COUNT {
+            let x=DOCK+id as i32*78;
+            if self.windows.focus()==Some(id) { c.round(x+7,697,64,56,13,0x31435d); }
+            icon(c,id,x+18,702);
+            if self.windows.items[id].open {
+                c.round(x+32,749,14,3,1,if self.windows.items[id].hidden {MUTED} else {ACCENT[id]});
+            }
+        }
+    }
+
+    fn present(&self,full:bool,old:(i32,i32)) {
+        let mut c=FRAME.lock();
+        if full {
+            self.draw(&mut c);
+            video::present(&c.0,0,0,W,H);
+        } else {
+            video::present(&c.0,old.0 as usize,old.1 as usize,18,24);
+        }
+        // Restore backing pixels after presenting the pointer so no trail remains.
+        let (x,y)=(self.x as usize,self.y as usize);
+        let mut saved=[0u32;18*24];
+        let width=18.min(W-x);
+        let height=24.min(H-y);
+        for j in 0..height {
+            let o=(y+j)*W+x;
+            saved[j*18..j*18+width].copy_from_slice(&c.0[o..o+width]);
+            for i in 0..width {
+                let edge=j*3/4;
+                let body=j<20 && i<=edge && (j<14 || i<20-j);
+                let tail=j>=13 && j<23 && i>=(j-13)/2+5 && i<=(j-13)/2+9;
+                if body || tail {
+                    c.0[o+i]=if i==0 || i==edge || j==0 || j==22 {0x06101b} else {0xffffff};
+                }
+            }
+        }
+        video::present(&c.0,x,y,width,height);
+        for j in 0..height {
+            let o=(y+j)*W+x;
+            c.0[o..o+width].copy_from_slice(&saved[j*18..j*18+width]);
+        }
+    }
+}
+
+pub fn open() {
+    if !video::start() {crate::desktop::open(); return;}
+    let mut ui=UI.lock();
+    ui.launch(HOME);
+    ui.present(true,(0,0));
+}
+
+pub fn handle(c:char)->bool {
+    if !video::active() {return false;}
+    let mut ui=UI.lock();
+    if crate::shell::auth_prompt() {ui.launch(TERM);return false;}
+    let consumed=ui.key(c);
+    crate::mouse::redraw();
+    consumed
+}
+
+pub fn poll(queue:&ArrayQueue<Motion>,refresh:bool) {
+    if !video::active() {return;}
+    let mut ui=UI.lock();
+    let old=(ui.x,ui.y);
+    let mut full=refresh;
+    for _ in 0..128 {
+        let Some(e)=queue.pop() else {break;};
+        full|=ui.event(e);
+    }
+    if full || old!=(ui.x,ui.y) {
+        ui.last_tick=crate::interrupts::ticks();
+        ui.present(full,old);
+    }
+}

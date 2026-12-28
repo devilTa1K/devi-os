@@ -238,6 +238,9 @@ fn draw_indicator() {
         color = RED;
     } else {
         push(&mut line, &mut n, b"Input: PROGRAM t");
+        if owner >= 100 {
+            push(&mut line, &mut n, &[b'0' + (owner / 100 % 10) as u8]);
+        }
         if owner >= 10 {
             push(&mut line, &mut n, &[b'0' + (owner / 10 % 10) as u8]);
         }

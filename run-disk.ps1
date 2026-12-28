@@ -29,6 +29,6 @@ try {
             throw 'Wrong disk signature'
         }
     } finally { $file.Dispose() }
-    & qemu-system-x86_64 -machine pc -cpu max -smp 1 -no-reboot -serial file:serial.log -drive "format=raw,if=ide,index=0,snapshot=on,file=$boot" -drive "format=raw,if=ide,index=1,file=deviltalk-notes.img"
+    & qemu-system-x86_64 -machine pc -vga std -cpu max -smp 1 -no-reboot -serial file:serial.log -drive "format=raw,if=ide,index=0,snapshot=on,file=$boot" -drive "format=raw,if=ide,index=1,file=deviltalk-notes.img"
     if ($LASTEXITCODE) { throw "QEMU exited with code $LASTEXITCODE" }
 } finally { Pop-Location }

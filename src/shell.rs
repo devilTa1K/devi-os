@@ -87,9 +87,13 @@ pub fn init() {
     draw_input(&g.0, g.1);
 }
 
+pub(crate) fn auth_prompt() -> bool {
+    AWAITING.load(Ordering::Relaxed)
+}
+
 /// Called by the keyboard task for every decoded character.
 pub fn handle_char(c: char) {
-    if crate::desktop::handle(c) || crate::input::handle(c) {
+    if crate::gui::handle(c) || crate::desktop::handle(c) || crate::input::handle(c) {
         return;
     }
     match c {
@@ -215,7 +219,9 @@ fn run(line: &[u8]) {
         b"mem" => mem_command(),
         b"mem2" => mem2_command(),
         b"disk" => out(crate::services::status(), CYAN),
-        b"desk" => crate::desktop::open(),
+        b"desk" | b"gui" => crate::gui::open(),
+        b"textdesk" if !crate::video::active() => crate::desktop::open(),
+        b"textdesk" => out(b"Text mode after reboot", GRAY),
         b"apps" => {
             out(b"echo calc notes send recv", WHITE);
             out(b"review hello helloelf data", WHITE);
@@ -552,6 +558,11 @@ pub fn program_out(tid: usize, msg: &[u8]) {
     if OUT_ROW.load(Ordering::Relaxed) > OUT_LAST {
         for r in OUT_FIRST..OUT_LAST {
             for c in OUT_COL..OUT_COL + OUT_WIDTH {
+                if crate::video::active() {
+                    let [ch, fg] = crate::video::cell((r+1)*80 + c);
+                    crate::video::put(r*80 + c, ch, fg);
+                    continue;
+                }
                 // SAFETY: both cells lie inside the VGA text window.
                 unsafe {
                     let dst = crate::VGA.add((r * 80 + c) * 2);
