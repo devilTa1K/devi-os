@@ -24,7 +24,8 @@ Wait for the shell to become ready. Enter one command at a time. When an applica
 
 | Try | Expected behavior |
 |---|---|
-| `desk` | 1 opens Apps, 2 System, 3 Audit. Space refreshes. Esc returns to the console. |
+| `desk` or `gui` | Open the graphical workspace. Esc focuses Terminal. |
+| `textdesk` | Before graphics mode, use the text launcher. 1 opens Apps, 2 System, 3 Audit. Space refreshes. Esc returns to the console. |
 | Apps then C, or `run calc` | Enter `-6 * -7` for 42, then `1/0` for an error. Type `quit`. The calculator accepts two signed integers with +, -, *, / or %. |
 | `run notes` | Type `1 buy rice`, then `1`, then `quit`. Slots 1 through 6 hold printable ASCII. Use `del 1` to clear a test slot. |
 | `cat note1` | Read the same text from the shell. After a persistent reboot, check it again. `put note1 some text` writes a slot and `rm note1` clears it. |
@@ -38,6 +39,22 @@ Wait for the shell to become ready. Enter one command at a time. When an applica
 | `leaktest` | On a fresh boot after tick 2700, with no interactive programs, exercise 40 exit and fault cycles. This uses thread IDs. |
 
 The guest, analyst and operator share one console, six note slots and a mailbox. Never put secrets there. Clearing a note does not securely erase the old disk copy. The built-in `notes.txt` demo is separate from `note1` through `note6`.
+
+## Graphical desktop
+
+Launch with `.\run-disk.ps1` or the regular `cargo run` command. Both use QEMU Standard VGA. For a manual QEMU invocation, use `-machine pc -vga std -smp 1` with the default PS/2 devices. If QEMU captures the mouse, use its input-release shortcut shown in the window title. Do not add a USB tablet to this configuration.
+
+1. At the shell, type `desk`. Look for the workspace menu, top status bar, white pointer and six dock icons. A machine without a supported framebuffer falls back to the text launcher. If mouse initialization fails, the top bar reports keyboard mode.
+2. Left-click **Calculator**, then try `6 * 7 =` with the buttons. C clears the display. The calculator handles a single signed integer operation at a time. Try dividing by zero.
+3. Drag the title bar, pull the bottom-right grip, then try the minimize, maximize/restore and close controls from left to right. Click a dock icon to raise or restore a window. Click the active icon to minimize it. A right-click anywhere brings Workspace forward.
+4. Open **Notes**, select a test slot, type up to 63 printable ASCII characters and press Enter or click Save. Revert reloads the stored version. A dirty note must be saved or reverted before closing or switching slots. Check storage mode in the window. Only disk mode persists between boots.
+5. Open **System** for live counters or **Audit** for the same recent-event summary available on the console. Press Esc to bring Terminal forward. Run `cat note1` to check slot 1. A second Esc inside Terminal retains the normal shell behavior of cancelling program input. A masked passphrase prompt takes priority over desktop controls.
+
+From Workspace, System or Audit, use H for Home, T for Terminal, C for Calculator, N for Notes, S for System and A for Audit. In Terminal type `desk` again to return to the menu. Graphics remains active until reboot. Closing the Terminal window hides the shared shell without killing its foreground process.
+
+### Graphics regression test
+
+After the disk-mode build, close the VM and run `python graphics_smoke.py` from the project root. It boots a temporary copy with a disposable disk, sends QMP relative movement and button events, reads QEMU screen captures, checks window geometry and checks the saved note directly on the temporary disk. PNGs are written to `target/desktop-tests/`. The regular `python smoke.py` test continues to exercise the original text launcher and ISO boot.
 
 ## Optional analyst account
 

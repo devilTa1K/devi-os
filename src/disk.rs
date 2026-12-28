@@ -1,18 +1,27 @@
 //! Opt-in QEMU i440fx only. Primary IDE slave, LBA 0 signature,
 //! LBA 1 and 2 alternating complete snapshots. Never format in the guest.
 use crate::services::Slots;
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use sha2::{Digest, Sha256};
 use x86_64::instructions::port::Port;
 
 const LABEL: &[u8; 16] = b"DT-NOTES-V1-QEMU";
 const MAGIC: &[u8; 8] = b"DTNOTE01";
 static ONLINE: AtomicBool = AtomicBool::new(false);
+static FAILURE: AtomicU8 = AtomicU8::new(0);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 pub fn status() -> &'static [u8] {
     if ONLINE.load(Ordering::Relaxed) { b"notes: IDE persistent" }
-    else { b"disk offline: writes off" }
+    else {
+        match FAILURE.load(Ordering::Relaxed) {
+            1 => b"IDE write failed",
+            2 => b"IDE flush failed",
+            3 => b"IDE readback failed",
+            4 => b"IDE verify mismatch",
+            _ => b"disk offline: writes off",
+        }
+    }
 }
 
 // Only called at boot or from the syscall gate with interrupts disabled.
@@ -32,10 +41,12 @@ fn settle() {
 }
 
 fn wait(data: bool) -> Option<()> {
-    for _ in 0..100_000 {
+    // Disk flushes on a busy VM can outlast a tight 100k-poll loop.
+    // Keep a finite ceiling even though timer IRQs are disabled here.
+    for _ in 0..1_000_000 {
         let s = status_byte();
         if s == 0 || s == 0xff { return None; }
-        if s & 0x80 != 0 { continue; }
+        if s & 0x80 != 0 { core::hint::spin_loop(); continue; }
         if s & 0x21 != 0 { return None; }
         if (s & 8 != 0) == data && s & 0x40 != 0 { return Some(()); }
     }
@@ -70,7 +81,10 @@ fn transfer(lba: u8, sector: &mut [u8; 512], write: bool) -> Option<()> {
     if write {
         put(0x1f7, 0xe7); // FLUSH CACHE
         settle();
-        wait(false)?;
+        if wait(false).is_none() {
+            FAILURE.store(2, Ordering::Relaxed);
+            return None;
+        }
     }
     Some(())
 }
@@ -128,7 +142,18 @@ pub fn commit(slots: &Slots) -> Option<()> {
     }
     let sum = Sha256::digest(&block[..480]);
     block[480..].copy_from_slice(&sum);
-    if transfer(lba, &mut block, true).is_none() || read(lba) != Some(block) {
+    // Never replay an uncertain write. Keep the older snapshot intact.
+    let failure = if transfer(lba, &mut block, true).is_none() {
+        FAILURE.load(Ordering::Relaxed).max(1)
+    } else {
+        match read(lba) {
+            Some(actual) if actual == block => 0,
+            Some(_) => 4,
+            None => 3,
+        }
+    };
+    if failure != 0 {
+        FAILURE.store(failure, Ordering::Relaxed);
         ONLINE.store(false, Ordering::Relaxed);
         return None;
     }

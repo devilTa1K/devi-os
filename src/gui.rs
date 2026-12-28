@@ -116,7 +116,7 @@ impl Ui {
             crate::audit::record(crate::audit::SERVICE,0,10);
             self.dirty=false;
             self.notice=if cfg!(feature="notes-disk") { b"Saved on disk" } else { b"Saved in RAM" };
-        } else { self.notice=b"Write failed"; }
+        } else { self.notice=crate::services::status(); }
     }
 
     fn launch(&mut self,id:usize) {

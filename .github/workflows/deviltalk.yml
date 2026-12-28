@@ -72,14 +72,16 @@ jobs:
         with:
           name: ci-boot
           path: target/x86_64-deviltalk/debug
-      - name: Check ISO contents and emulate the Windows-built disk
+      - name: Install QEMU and prepare the ISO
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-system-x86
           python3 make_iso.py
-          python3 -u smoke.py
       - name: Test graphics, window controls and PS/2 mouse
         run: python3 -u graphics_smoke.py
+      - name: Check text mode, persistence and ISO boot
+        if: ${{ !cancelled() }}
+        run: python3 -u smoke.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

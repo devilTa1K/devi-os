@@ -405,7 +405,12 @@ fn packet_call(num: u64, ptr: u64, len: u64) -> u64 {
         SYS_RECEIVE => crate::services::receive(&mut buf),
         _ => None,
     };
-    let Some(count) = result else { return BUSY; };
+    let Some(count) = result else {
+        if num == SYS_NOTE_WRITE {
+            crate::shell::program_out(tid as usize, crate::services::status());
+        }
+        return BUSY;
+    };
     if output && count > 0 {
         if count > n { return reject(ptr); }
         crate::memory::with_user_access(|| {

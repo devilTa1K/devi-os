@@ -67,7 +67,7 @@ A learning and portfolio project, not production-grade.
 | IPC | Eight-entry FIFO with separate send and receive capabilities and kernel-supplied sender ID | Private channels, blocking receives and access control per channel |
 | Network | In-memory IPv4/UDP loopback echo, checksums and default-deny policy | NIC driver, external networking, routing and TCP |
 | Identities | Guest, operator and optional analyst credential, audited login and logout | General user database, process identity and separate home directories |
-| Desktop | Keyboard-operated VGA text views for apps, system status and recent audit events | Pixel graphics, mouse support and a window compositor |
+| Desktop | QEMU Standard VGA framebuffer, PS/2 pointer, stacking compositor, dock, six built-in windows, keyboard fallback | Isolated GUI clients, alternate resolutions, USB HID and accessibility |
 | Monitoring | Offline rules and optional host-trained transition model, terminal and Tk views | Validation against labeled captures and long-running streaming analysis |
 | Distribution | Local BIOS ISO builder and a disposable QEMU smoke test | Release signing, UEFI and physical hardware support |
 

@@ -4,14 +4,20 @@ A small, security-first hobby operating system written in Rust for x86_64, runni
 
 It is a learning and portfolio project, not production-grade. The focus is on isolation and auditability: user programs run in ring 3 in their own address spaces, every privileged action goes through capability-checked syscalls, and everything important is recorded in a tamper-evident audit log.
 
-Start with [Windows setup and the QEMU checklist](TESTING.md). For a persistent boot, run `.\run-disk.ps1` after first-time authentication setup. Type `desk` to open the keyboard launcher or `apps` to list all programs.
+Start with [Windows setup and the QEMU checklist](TESTING.md). For a persistent boot, run `.\run-disk.ps1` after first-time authentication setup. Type `desk` at the shell to start the graphical desktop. Use `textdesk` before entering graphics for the legacy text launcher.
+
+## Desktop
+
+The QEMU Standard VGA desktop runs at 1024 × 768 with a PS/2 mouse. Right-click for the workspace menu, click the dock to switch windows, drag a title bar to move a window, and pull its lower-right grip to resize it. Press Esc to focus Terminal. See the [desktop walkthrough](TESTING.md#graphical-desktop) for keyboard shortcuts and the QEMU screen test.
+
+The six built-in windows are Workspace, Terminal, Notes, Calculator, System and Audit. These are kernel UI components. Terminal still launches the isolated ring-3 programs with `run <name>`. The graphics driver exposes no user-mode framebuffer. The bitmap font is derived from DejaVu Sans Mono and carries its [own license](FONT-LICENSE.txt).
 
 ## What works today
 
 **Kernel basics**
-- Bare-metal boot in QEMU, VGA text output
+- Bare-metal boot in QEMU, VGA text output and a 32-bit pixel framebuffer
 - IDT, CPU exceptions, double-fault handler on its own stack
-- PIC, timer, keyboard
+- PIC, timer, keyboard and IRQ12 mouse packets
 - Paging, frame allocator, kernel heap
 - Async tasks and preemptive round-robin threads
 
@@ -34,7 +40,7 @@ Start with [Windows setup and the QEMU checklist](TESTING.md). For a persistent 
 - Calculator, notes, bounded message queue and ring-3 audit review
 - Optional QEMU IDE persistence for six shared files, with alternating snapshots
 - Guest, optional analyst and operator sessions, plus a local IPv4/UDP echo test
-- VGA text desktop, host audit monitor and experimental BIOS ISO builder
+- Graphical desktop, text fallback, host audit monitor and experimental BIOS ISO builder
 
 See [ROADMAP.md](ROADMAP.md) for the full plan and the known limits.
 
@@ -77,7 +83,7 @@ The manifest in `src/programs.rs` supplies capabilities. The launcher checks the
 
 ## Next steps
 
-Further work includes thread ID reuse, a general filesystem, per-user data isolation, hardware networking and a pixel framebuffer. See [ROADMAP.md](ROADMAP.md).
+Further work includes thread ID reuse, a general filesystem, per-user data isolation, hardware networking and isolated graphical clients. See [ROADMAP.md](ROADMAP.md).
 
 ## Contributing
 
