@@ -310,7 +310,7 @@ impl Ui {
                         c.line(u+68,v+39,u+82,v+53,MINT);
                         c.line(u+82,v+53,u+96,v+39,MINT);
                     } else { icon(c,i+1,u+61,v+21); }
-                    let label=if i==5 { &b"Hide menu"[..] } else {NAME[i+1]};
+                    let label: &[u8] = if i==5 { &b"Hide menu"[..] } else {NAME[i+1]};
                     c.text(u+82-label.len() as i32*5,v+77,label,INK);
                 }
                 c.text(x+23,y+349,b"Right-click: menu     Esc: terminal",MUTED);
@@ -318,7 +318,7 @@ impl Ui {
             TERM=>terminal(c,x,y),
             CALC=>{
                 c.round(x+19,y+51,287,53,10,0x080f1c);
-                let label=if self.error { &b"Invalid or overflow"[..] }
+                let label: &[u8] = if self.error { &b"Invalid or overflow"[..] }
                     else if self.count==0 { &b"0"[..] } else { &self.expression[..self.count] };
                 c.text(x+302-label.len() as i32*10,y+68,label,if self.error {ACCENT[CALC]} else {INK});
                 for i in 0..KEYS.len() {
@@ -343,7 +343,7 @@ impl Ui {
                     c.text(x+162,y+113+j as i32*24,row,INK);
                 }
                 c.fill(x+162+(self.len%40) as i32*10,y+113+(self.len/40) as i32*24,2,18,ACCENT[NOTES]);
-                let label=if !self.notice.is_empty() {self.notice}
+                let label: &[u8] = if !self.notice.is_empty() {self.notice}
                     else if self.dirty {b"Unsaved changes"} else {b"Shared notes  /  Enter to save"};
                 c.text(x+151,y+215,label,ACCENT[NOTES]);
                 c.number(x+152,y+265,self.len as u64,INK);
