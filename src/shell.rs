@@ -190,11 +190,12 @@ fn run(line: &[u8]) {
         b"uptime" => out(&label_num(b"ticks: ", crate::interrupts::ticks()), CYAN),
         b"help2" => {
             out(b"login logout whoami uptime", WHITE);
-            out(b"net fshelp stress leaktest", WHITE);
+            out(b"net wan fshelp leaktest", WHITE);
             out(b"admin: tamper repair forge", GRAY);
             out(b"smaptest overflow: halt", RED);
         }
         b"help" => help(),
+        b"wan" | b"get" | b"udp" | b"resolve" => crate::wan::command(cmd, arg, operator),
         b"net" => network(arg, operator),
         b"lsrom" => { ls(); out(b"note1..note6 (shared)", CYAN); }
         b"fshelp" => {
@@ -417,6 +418,7 @@ fn overflow() {
 
 
 fn end_session(reason: u64) {
+    crate::wan::disable();
     crate::net::configure(false);
     ANALYST.store(false, Ordering::Relaxed);
     SESSION_UNTIL.store(0, Ordering::Relaxed);

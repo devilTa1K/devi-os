@@ -36,11 +36,19 @@ jobs:
       - name: Build all user images and kernel
         shell: pwsh
         run: |
-          @(
-            'pub const ROUNDS: u32 = 20000;',
-            'pub const SALT: [u8; 16] = [0; 16];',
-            'pub const HASH: [u8; 32] = [0; 32];'
-          ) | Set-Content -Encoding ascii src/auth_config.rs
+          # Test-only login, unique to this CI run. Never use the CI image as a release.
+          @'
+          import hashlib, os
+          password = os.environ["GITHUB_RUN_ID"].encode("ascii")
+          salt = bytes(16)
+          digest = b""
+          for _ in range(20000):
+              digest = hashlib.sha256(digest + salt + password).digest()
+          print("pub const ROUNDS: u32 = 20000;")
+          print("pub const SALT: [u8; 16] = [0; 16];")
+          print(f"pub const HASH: [u8; 32] = {list(digest)};")
+          '@ | python - | Set-Content -Encoding ascii src/auth_config.rs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./build-user.ps1
           cargo build --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -63,7 +71,7 @@ jobs:
   smoke:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v5
         with:
@@ -77,9 +85,13 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-system-x86
           python3 make_iso.py
+      - name: Test external UDP and HTTP over QEMU NAT
+        run: python3 -u integration_smoke.py --network-ci
       - name: Test file volume
+        if: ${{ !cancelled() }}
         run: python3 -u integration_smoke.py
       - name: Test graphics, window controls and PS/2 mouse
+        if: ${{ !cancelled() }}
         run: python3 -u graphics_smoke.py
       - name: Check text mode, persistence and ISO boot
         if: ${{ !cancelled() }}

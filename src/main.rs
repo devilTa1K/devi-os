@@ -37,6 +37,8 @@ mod disk;
 mod volume;
 mod tree;
 mod files;
+mod rtl;
+mod wan;
 mod shell;
 mod desktop;
 mod video;
@@ -275,6 +277,7 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
     { services::mount(); files::mount(); }
 
     video::prepare(&mut mapper, &mut frame_allocator, nx);
+    let _ = rtl::prepare(phys_offset, &mut frame_allocator);
     memory::install(mapper, frame_allocator);
     memory::record_kernel_p4();
     memory::frame_selftest();

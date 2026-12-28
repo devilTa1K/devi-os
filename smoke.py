@@ -117,11 +117,11 @@ def enter(proc, line):
 
 
 @contextlib.contextmanager
-def boot(folder, exe, number, optical=False, files=False):
+def boot(folder, exe, number, optical=False, files=False, network=False):
     medium = (["-boot", "d", "-cdrom", "deviltalk.iso"] if optical else
               ["-drive", "format=raw,if=ide,index=0,snapshot=on,file=boot.bin"])
     with subprocess.Popen([exe, "-machine", "pc", "-cpu", "max", "-smp", "1",
-                           "-display", "none", "-vga", "std", "-nic", "none", "-qmp", "stdio", "-no-reboot",
+                           "-display", "none", "-vga", "std", "-nic", "user,model=rtl8139" if network else "none", "-qmp", "stdio", "-no-reboot",
                            "-serial", f"file:serial{number}.log",
                            *medium,
                            *(["-drive", "format=raw,if=ide,index=2,file=files.img"] if files else []),

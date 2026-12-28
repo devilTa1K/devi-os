@@ -1,6 +1,7 @@
 """QEMU integration tests. Only disposable images in a temporary directory."""
 from pathlib import Path
 import tempfile
+import sys
 from smoke import BOOT, TAG, boot, enter, expect
 
 
@@ -50,9 +51,60 @@ def filesystem(folder):
     print("PASS: recovery and write refusal")
 
 
+def network(folder):
+    import os
+    import socketserver
+    import threading
+    from smoke import keypress
+
+    class Echo(socketserver.BaseRequestHandler):
+        def handle(self):
+            data, sock = self.request
+            if data == b"hello":
+                sock.sendto(b"guest-to-host-ok", self.client_address)
+
+    class Web(socketserver.StreamRequestHandler):
+        def handle(self):
+            self.request.settimeout(5)
+            first = self.rfile.readline()
+            while self.rfile.readline() not in (b"", b"\r\n"):
+                pass
+            if first == b"GET /test HTTP/1.0\r\n":
+                self.wfile.write(b"HTTP/1.0 200 OK\r\nContent-Length: 12\r\n\r\nhttp-host-ok")
+
+    local = ("127.0.0.1", 0)
+    with socketserver.UDPServer(local, Echo) as udp, socketserver.TCPServer(local, Web) as http:
+        for server in (udp, http):
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with boot(folder, "qemu-system-x86_64", 5, network=True) as p:
+                check(p, "wan", "RTL8139 off")
+                check(p, "wan on", "operator only")
+                check(p, "login", "enter passphrase")
+                password = os.environ["GITHUB_RUN_ID"]
+                for digit in password:
+                    keypress(p, digit)
+                expect(p, "*" * len(password), timeout=8)
+                keypress(p, "ret")
+                expect(p, "operator: 5 minute session", timeout=35)
+                check(p, "get 10.0.2.2", "network disabled")
+                check(p, "wan on", "RTL8139 on")
+                check(p, "udp 10.0.2.2 0 bad", "invalid address")
+                check(p, f"udp 10.0.2.2 {udp.server_address[1]} hello", "guest-to-host-ok")
+                check(p, f"get 10.0.2.2 {http.server_address[1]} /test", "http-host-ok")
+                check(p, "logout", "guest: SECRET revoked")
+                check(p, "wan", "RTL8139 off")
+        finally:
+            udp.shutdown()
+            http.shutdown()
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "boot.bin").write_bytes(BOOT.read_bytes())
         (root / "test.img").write_bytes(TAG.ljust(1 << 20, b"\0"))
-        filesystem(root)
+        if sys.argv[1:] == ["--network-ci"]:
+            network(root)
+        else:
+            filesystem(root)

@@ -19,6 +19,7 @@ pub const BADPTR: u8 = 10;
 pub const EXIT: u8 = 11;
 pub const FOCUS: u8 = 12;
 pub const REAP: u8 = 13;
+pub const LINK: u8 = 21;
 pub const VOLUME: u8 = 20;
 pub const SESSION: u8 = 19;
 pub const SERVICE: u8 = 18;
@@ -175,6 +176,7 @@ fn kind_name(k: u8) -> &'static [u8; 5] {
         BADPTR => b"BADPT",
         EXIT => b"EXIT ",
         FOCUS => b"FOCUS",
+        LINK => b"NET  ",
         VOLUME => b"FILES",
         SESSION => b"LOGIN",
         SERVICE => b"APP  ",
@@ -186,6 +188,12 @@ fn kind_name(k: u8) -> &'static [u8; 5] {
 
 fn arg_name(kind: u8, arg: u64) -> &'static [u8; 8] {
     match (kind, arg) {
+        (LINK, 0) => b"OFF     ",
+        (LINK, 1) => b"ON      ",
+        (LINK, 2) => b"UDP     ",
+        (LINK, 3) => b"HTTP    ",
+        (LINK, 4) => b"DNS     ",
+        (LINK, _) => b"FAILED  ",
         (VOLUME, _) => b"COMMIT  ",
         (DENY, 1) => b"PRINT   ",
         (DENY, 2) => b"NETWORK ",
