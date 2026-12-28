@@ -18,7 +18,7 @@ const OUT_LAST: usize = 20;
 static INPUT: Mutex<([u8; MAX], usize)> = Mutex::new(([0; MAX], 0));
 static OUT_ROW: AtomicUsize = AtomicUsize::new(OUT_FIRST);
 
-/// True while the shell is waiting for a passphrase (input is masked).
+/// Login and grant share the masked prompt and failure counter.
 static ANALYST_PENDING: AtomicBool = AtomicBool::new(false);
 static ANALYST: AtomicBool = AtomicBool::new(false);
 static LOGIN_PENDING: AtomicBool = AtomicBool::new(false);

@@ -4,6 +4,8 @@ A small, security-first hobby operating system written in Rust for x86_64, runni
 
 It is a learning and portfolio project, not production-grade. The focus is on isolation and auditability: user programs run in ring 3 in their own address spaces, every privileged action goes through capability-checked syscalls, and everything important is recorded in a tamper-evident audit log.
 
+Start with [Windows setup and the QEMU checklist](TESTING.md). For a persistent boot, run `.\run-disk.ps1` after first-time authentication setup. Type `desk` to open the keyboard launcher or `apps` to list all programs.
+
 ## What works today
 
 **Kernel basics**
@@ -24,11 +26,15 @@ It is a learning and portfolio project, not production-grade. The focus is on is
 - Capability-gated RAM files; shell with audited grants protected by a passphrase (masked input, lockout, audited failures)
 - Log-read syscall with validated user pointers
 
-**User programs (in progress)**
+**User programs and console**
 - Separately built Rust user programs, run from the shell, with `SYS_WRITE` and validated user pointers
 - ELF validation and segment loading with W^X permissions
 - Line input, exit, foreground keyboard control, process listing and memory reclamation
 - Embedded program manifests and SHA-256 launch measurements
+- Calculator, notes, bounded message queue and ring-3 audit review
+- Optional QEMU IDE persistence for six shared files, with alternating snapshots
+- Guest, optional analyst and operator sessions, plus a local IPv4/UDP echo test
+- VGA text desktop, host audit monitor and experimental BIOS ISO builder
 
 See [ROADMAP.md](ROADMAP.md) for the full plan and the known limits.
 
@@ -59,19 +65,19 @@ This is a learning project and has real limitations, listed honestly in the road
 - The reaper recycles process frames and stacks, but each thread consumes one of 250 IDs until reboot
 - Ring-0 code can rewrite the log and its hash chain in RAM; the host verifier only catches that for history it already received
 - The log is a 64-entry RAM ring and is lost on reboot
-- The shell runs in ring 0, and the tamper/repair demo commands are still open
+- The shell runs in ring 0. Operator diagnostics can deliberately corrupt logs or halt the guest. Notes and messages are shared.
 
 ## Check processes and launches
 
 1. Type `run echo`, press Esc to return to the shell, then use `ps`. Each row shows the thread ID, program name and decimal capability mask. Mask 1 permits printing and 33 adds input. The label `boot` marks isolated boot demos. Follow the displayed `ps <id>` prompt for another page.
 2. Use `kill <id>` on the echo thread. Check `ps`, `threads`, and `mem2` after reaping. Run `leaktest` on a fresh boot without other interactive programs.
-3. Run `run hello` and `run helloelf` to exercise both image formats. Type `export`. On Windows run `.\verify-audit.ps1`, `.\explain-audit.ps1` and optionally `python check-images.py serial.log` (Python 3.9+). Use the exact build artifacts from this boot. Run `python -m unittest test_images` for synthetic log tests.
+3. Run `run hello` and `run helloelf` to exercise both image formats. Use `login` and then `export`. On Windows run `.\verify-audit.ps1`, `.\explain-audit.ps1` and optionally `python check-images.py serial.log` (Python 3.9+). Use the exact build artifacts from this boot. Run `python -m unittest test_images` for synthetic log tests.
 
-The manifest in `src/programs.rs` supplies capabilities. The launcher accepts only PRINT and INPUT bits. Each successful manifest launch emits START with its capability mask, then DT1 kinds 14 through 17 with four big-endian words of the complete file digest. This consumes five slots in the 64-entry ring. Boot demos emit only START. The Python checker compares observed measurements to local ELF and BIN files and checks the live chain. It cannot prove all launches were recorded, authenticate the host files or detect an omitted suffix. Use the PowerShell verifier for re-exports.
+The manifest in `src/programs.rs` supplies capabilities. The launcher checks the exact capability mask for each program. Notes, SEND, RECEIVE and AUDIT_READ are granted separately. Each successful manifest launch emits START with its capability mask, then DT1 kinds 14 through 17 with four big-endian words of the complete file digest. This consumes five slots in the 64-entry ring. Boot demos emit only START. The Python checker compares observed measurements to local ELF and BIN files and checks the live chain. It cannot prove all launches were recorded, authenticate the host files or detect an omitted suffix. Use the PowerShell verifier for re-exports.
 
 ## Next steps
 
-Boot-test the process list and launch measurements, then build a small user library and add calc and notes. See [ROADMAP.md](ROADMAP.md).
+Further work includes thread ID reuse, a general filesystem, per-user data isolation, hardware networking and a pixel framebuffer. See [ROADMAP.md](ROADMAP.md).
 
 ## Contributing
 

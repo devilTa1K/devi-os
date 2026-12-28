@@ -7,6 +7,7 @@ import argparse
 import contextlib
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -65,13 +66,40 @@ def expect(proc, text, timeout=100):
     raise AssertionError(f"Missing {text!r}\n{display}")
 
 
+def keypress(proc, key):
+    request(proc, "send-key", keys=[{"type": "qcode", "data": key}],
+            **{"hold-time": 40})
+    time.sleep(.12)
+
+
+def keyboard_ready(proc):
+    # The shell draws its banner before the executor polls the keyboard task.
+    # A harmless Backspace on the empty input line is acknowledged by the
+    # guest counter. Never retry a submitted command.
+    expect(proc, "Input: SHELL")
+    for _ in range(12):
+        keypress(proc, "backspace")
+        display = screen(proc)
+        if re.search(r"Keys: shell +[1-9]", display):
+            return
+        time.sleep(.35)
+    raise AssertionError(f"No keyboard acknowledgement\n{display}")
+
+
 def enter(proc, line):
-    for c in line + "\n":
-        key = {" ": "spc", "\n": "ret", "-": "minus"}.get(c, c)
-        request(proc, "send-key", keys=[{"type": "qcode", "data": key}],
-                **{"hold-time": 30})
-        time.sleep(.15)
-    time.sleep(.6)
+    for c in line:
+        keypress(proc, {" ": "spc", "-": "minus"}.get(c, c))
+    # Check the actual input row, not a prior command's output.
+    end = time.monotonic() + 4
+    while time.monotonic() < end:
+        display = screen(proc)
+        rows = display.split("\n")
+        if len(rows) > 22 and rows[22][4:].startswith(line + "_"):
+            keypress(proc, "ret")
+            time.sleep(.6)
+            return
+        time.sleep(.1)
+    raise AssertionError(f"Unconfirmed input {line!r}\n{display}")
 
 
 @contextlib.contextmanager
@@ -90,6 +118,8 @@ def boot(folder, exe, number, optical=False):
                 raise RuntimeError("No QMP greeting")
             request(proc, "qmp_capabilities")
             expect(proc, "shell ready")
+            keyboard_ready(proc)
+            print(f"Boot {number}: keyboard ready", flush=True)
             if not optical:
                 enter(proc, "disk")
             yield proc
@@ -123,17 +153,20 @@ def smoke(exe):
                 expect(p, title)
             request(p, "send-key", keys=[{"type": "qcode", "data": "c"}])
             expect(p, "calc: 6")
+            expect(p, "Input: PROGRAM")
             enter(p, "50-8")
             expect(p, ": 42")
             enter(p, "quit")
             enter(p, "run send")
             expect(p, "Message (")
+            expect(p, "Input: PROGRAM")
             enter(p, "parcel")
             expect(p, "queued")
             enter(p, "run recv")
             expect(p, ": parcel")
             enter(p, "run notes")
             expect(p, "1..6 read")
+            expect(p, "Input: PROGRAM")
             enter(p, "1 alpha")
             expect(p, ": saved")
             enter(p, "1 beta")
@@ -148,6 +181,7 @@ def smoke(exe):
                 expect(p, expected)
                 enter(p, "run notes")
                 expect(p, "1..6 read")
+                expect(p, "Input: PROGRAM")
                 enter(p, "1")
                 expect(p, ": " + expected)
             data[512 * (boot_id - 1) + 17] ^= 1
@@ -156,6 +190,7 @@ def smoke(exe):
             expect(p, "writes off")
             enter(p, "run notes")
             expect(p, "1..6 read")
+            expect(p, "Input: PROGRAM")
             enter(p, "1 refuse")
             expect(p, "save failed")
         assert disk.read_bytes() == data
