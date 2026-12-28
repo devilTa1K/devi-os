@@ -75,11 +75,13 @@ def enter(proc, line):
 
 
 @contextlib.contextmanager
-def boot(folder, exe, number):
+def boot(folder, exe, number, optical=False):
+    medium = (["-boot", "d", "-cdrom", "deviltalk.iso"] if optical else
+              ["-drive", "format=raw,if=ide,index=0,snapshot=on,file=boot.bin"])
     with subprocess.Popen([exe, "-machine", "pc", "-cpu", "max", "-smp", "1",
                            "-display", "none", "-qmp", "stdio", "-no-reboot",
                            "-serial", f"file:serial{number}.log",
-                           "-drive", "format=raw,if=ide,index=0,snapshot=on,file=boot.bin",
+                           *medium,
                            "-drive", "format=raw,if=ide,index=1,file=test.img"],
                           cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as proc:
@@ -88,7 +90,8 @@ def boot(folder, exe, number):
                 raise RuntimeError("No QMP greeting")
             request(proc, "qmp_capabilities")
             expect(proc, "shell ready")
-            enter(proc, "disk")
+            if not optical:
+                enter(proc, "disk")
             yield proc
         finally:
             if proc.poll() is None:
@@ -111,7 +114,14 @@ def smoke(exe):
             expect(p, "guest")
             enter(p, "tamper")
             expect(p, "operator only")
-            enter(p, "run calc")
+            enter(p, "net local")
+            expect(p, "packet dropped")
+            enter(p, "desk")
+            expect(p, "WORKSPACE")
+            for key, title in [("2", "Threads started"), ("3", "RECENT AUDIT"), ("1", "APPLICATIONS")]:
+                request(p, "send-key", keys=[{"type": "qcode", "data": key}])
+                expect(p, title)
+            request(p, "send-key", keys=[{"type": "qcode", "data": "c"}])
             expect(p, "calc: 6")
             enter(p, "50-8")
             expect(p, ": 42")
@@ -134,6 +144,8 @@ def smoke(exe):
         for boot_id, expected in [(2, "beta"), (3, "alpha")]:
             with boot(folder, exe, boot_id) as p:
                 expect(p, "IDE persistent")
+                enter(p, "cat note1")
+                expect(p, expected)
                 enter(p, "run notes")
                 expect(p, "1..6 read")
                 enter(p, "1")
@@ -147,7 +159,13 @@ def smoke(exe):
             enter(p, "1 refuse")
             expect(p, "save failed")
         assert disk.read_bytes() == data
-        print("PASS: arithmetic, IPC, reboot, fallback, corrupt disk refusal")
+        print("PASS: desktop, arithmetic, IPC, reboot, fallback, corrupt disk refusal", flush=True)
+        from make_iso import build
+        (folder / "deviltalk.iso").write_bytes(build(BOOT.read_bytes()))
+        with boot(folder, exe, 5, optical=True) as p:
+            enter(p, "apps")
+            expect(p, "echo calc notes")
+        print("PASS: BIOS ISO boot")
 
 
 if __name__ == "__main__":

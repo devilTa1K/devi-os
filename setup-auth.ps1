@@ -1,3 +1,6 @@
+param([switch]$Analyst)
+$dest = if ($Analyst) { "src/analyst_config.rs" } else { "src/auth_config.rs" }
+$dest = Join-Path $PSScriptRoot $dest
 # Generates src\auth_config.rs: a salted, iterated SHA-256 of your passphrase.
 # The passphrase is never written to disk. Do not commit src\auth_config.rs.
 $rounds = 20000
@@ -27,5 +30,5 @@ $lines = @(
     "pub const SALT: [u8; 16] = [$saltList];",
     "pub const HASH: [u8; 32] = [$hashList];"
 )
-Set-Content -Encoding ascii src\auth_config.rs $lines
-"Wrote src\auth_config.rs. The passphrase cannot be recovered, so remember it."
+Set-Content -Encoding ascii -LiteralPath $dest -Value $lines
+"Wrote $dest. The passphrase cannot be recovered, so remember it."

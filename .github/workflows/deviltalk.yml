@@ -22,6 +22,10 @@ jobs:
           rustc +nightly --edition 2021 --test user/hello/src/math.rs -o "$env:RUNNER_TEMP/math.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP/math.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustc +nightly --edition 2021 --test src/net.rs -o "$env:RUNNER_TEMP/net.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/net.exe"
       - name: Build all user images and kernel
         shell: pwsh
         run: |
@@ -33,6 +37,7 @@ jobs:
           ./build-user.ps1
           cargo build --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item src/auth_config.rs src/analyst_config.rs
           cargo build --locked --all-features
       - name: Boot and exercise disposable QEMU disks
         timeout-minutes: 16

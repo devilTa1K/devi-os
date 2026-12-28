@@ -25,6 +25,8 @@ mod apps;
 mod audit;
 mod auth;
 mod auth_config;
+#[cfg(has_analyst)]
+mod analyst_config;
 mod serial;
 mod programs;
 mod fs;
@@ -32,6 +34,8 @@ mod services;
 #[cfg(feature = "notes-disk")]
 mod disk;
 mod shell;
+mod desktop;
+mod net;
 mod task;
 
 const VGA: *mut u8 = 0xb8000 as *mut u8;
@@ -51,6 +55,7 @@ fn put_char(row: usize, col: usize, ch: u8, color: u8) {
     if row >= ROWS || col >= COLS {
         return;
     }
+    if desktop::redirect(row * COLS + col, ch, color) { return; }
     let offset = (row * COLS + col) * 2;
     // SAFETY: the bounds check above keeps offset inside the 80x25 VGA
     // text buffer at 0xb8000, which the bootloader leaves mapped.
@@ -310,6 +315,7 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
+    desktop::close();
     loop {}
 }
 

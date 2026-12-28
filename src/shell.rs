@@ -19,8 +19,10 @@ static INPUT: Mutex<([u8; MAX], usize)> = Mutex::new(([0; MAX], 0));
 static OUT_ROW: AtomicUsize = AtomicUsize::new(OUT_FIRST);
 
 /// True while the shell is waiting for a passphrase (input is masked).
+static ANALYST_PENDING: AtomicBool = AtomicBool::new(false);
+static ANALYST: AtomicBool = AtomicBool::new(false);
 static LOGIN_PENDING: AtomicBool = AtomicBool::new(false);
-static OPERATOR_UNTIL: AtomicU64 = AtomicU64::new(0);
+static SESSION_UNTIL: AtomicU64 = AtomicU64::new(0);
 const SESSION_TICKS: u64 = 18 * 300;
 static AWAITING: AtomicBool = AtomicBool::new(false);
 static FAILS: AtomicU32 = AtomicU32::new(0);
@@ -73,7 +75,7 @@ pub fn init() {
     for c in 2..78 {
         put_char(2, c, b' ', GRAY);
     }
-    put_str(2, 2, b"Shell commands: help ls cat log caps", CYAN);
+    put_str(2, 2, b"Shell: help  apps  desk  disk  ps", CYAN);
     put_str(21, 2, b"Shell: type help, then press Enter", GRAY);
     clear_output();
     put_char(17, 53, b' ', GRAY);
@@ -87,7 +89,7 @@ pub fn init() {
 
 /// Called by the keyboard task for every decoded character.
 pub fn handle_char(c: char) {
-    if crate::input::handle(c) {
+    if crate::desktop::handle(c) || crate::input::handle(c) {
         return;
     }
     match c {
@@ -149,7 +151,13 @@ fn run(line: &[u8]) {
         arg = &arg[1..];
     }
 
-    let operator = operator_active();
+    let signed_in = session_active();
+    let operator = signed_in && !ANALYST.load(Ordering::Relaxed);
+    if cmd == b"export" && !signed_in {
+        audit::record(audit::SESSION, 0, 3);
+        out(b"login needed for export", RED);
+        return;
+    }
     if matches!(cmd, b"tamper" | b"repair" | b"forge" | b"smaptest" | b"overflow")
         && !operator {
         audit::record(audit::SESSION, 0, 3);
@@ -158,8 +166,12 @@ fn run(line: &[u8]) {
     }
     match cmd {
         b"login" => {
-            if operator { out(b"already operator", GRAY); }
-            else { begin_grant(true); }
+            if signed_in { out(b"logout before switching", GRAY); }
+            else if arg == b"analyst" && !cfg!(has_analyst) {
+                out(b"analyst not configured", RED);
+            } else if matches!(arg, b"" | b"operator" | b"analyst") {
+                begin_grant(true, arg == b"analyst");
+            } else { out(b"login operator|analyst", GRAY); }
         }
         b"logout" => {
             end_session(0);
@@ -167,18 +179,22 @@ fn run(line: &[u8]) {
         }
         b"whoami" => {
             if operator { out(b"operator", GREEN); }
+            else if signed_in { out(b"analyst", CYAN); }
             else { out(b"guest", GRAY); }
             caps();
         }
         b"uptime" => out(&label_num(b"ticks: ", crate::interrupts::ticks()), CYAN),
         b"help2" => {
             out(b"login logout whoami uptime", WHITE);
-            out(b"stress <prog> <n> leaktest", WHITE);
+            out(b"net put rm stress leaktest", WHITE);
             out(b"admin: tamper repair forge", GRAY);
             out(b"smaptest overflow: halt", RED);
         }
         b"help" => help(),
-        b"ls" => ls(),
+        b"net" => network(arg, operator),
+        b"ls" => { ls(); out(b"note1..note6 (shared)", CYAN); }
+        b"cat" if arg.starts_with(b"note") && arg != b"notes.txt" => note_file(cmd, arg),
+        b"put" | b"rm" => note_file(cmd, arg),
         b"cat" => cat(arg),
         b"log" => show_log(),
         b"caps" => caps(),
@@ -199,6 +215,7 @@ fn run(line: &[u8]) {
         b"mem" => mem_command(),
         b"mem2" => mem2_command(),
         b"disk" => out(crate::services::status(), CYAN),
+        b"desk" => crate::desktop::open(),
         b"apps" => {
             out(b"echo calc notes send recv", WHITE);
             out(b"review hello helloelf data", WHITE);
@@ -231,7 +248,7 @@ fn run(line: &[u8]) {
 
 fn help() {
     out(b"apps run <name> disk help2", WHITE);
-    out(b"grant|revoke secret", WHITE);
+    out(b"desk  grant|revoke secret", WHITE);
     out(b"ps [tid] kill <tid> export", WHITE);
     out(b"ls cat log caps mem threads", WHITE);
 }
@@ -315,8 +332,12 @@ fn change_cap(arg: &[u8], grant: bool) {
         out(b"       revoke secret", GRAY);
         return;
     }
+    if grant && ANALYST.load(Ordering::Relaxed) {
+        out(b"logout before grant", RED);
+        return;
+    }
     if grant {
-        begin_grant(false);
+        begin_grant(false, false);
         return;
         
         
@@ -381,15 +402,17 @@ fn overflow() {
 
 
 fn end_session(reason: u64) {
-    OPERATOR_UNTIL.store(0, Ordering::Relaxed);
+    crate::net::configure(false);
+    ANALYST.store(false, Ordering::Relaxed);
+    SESSION_UNTIL.store(0, Ordering::Relaxed);
     if SHELL_CAPS.fetch_and(!CAP_SECRET, Ordering::Relaxed) & CAP_SECRET != 0 {
         audit::record(audit::REVOKE, 0, CAP_SECRET as u64);
     }
     audit::record(audit::SESSION, 0, reason);
 }
 
-fn operator_active() -> bool {
-    let expiry = OPERATOR_UNTIL.load(Ordering::Relaxed);
+fn session_active() -> bool {
+    let expiry = SESSION_UNTIL.load(Ordering::Relaxed);
     if expiry == 0 { return false; }
     if crate::interrupts::ticks() < expiry { return true; }
     end_session(2);
@@ -397,7 +420,7 @@ fn operator_active() -> bool {
 }
 
 /// Login and grant secret: ask for the passphrase, unless locked out.
-fn begin_grant(login: bool) {
+fn begin_grant(login: bool, analyst: bool) {
     let now = crate::interrupts::ticks();
     if now < LOCKED_UNTIL.load(Ordering::Relaxed) {
         out(b"login/grant locked, wait", RED);
@@ -408,6 +431,7 @@ fn begin_grant(login: bool) {
         out(b"keyboard busy", RED);
         return;
     }
+    ANALYST_PENDING.store(analyst, Ordering::Relaxed);
     LOGIN_PENDING.store(login, Ordering::Relaxed);
     AWAITING.store(true, Ordering::Relaxed);
     out(b"enter passphrase + Enter", CYAN);
@@ -422,13 +446,21 @@ fn finish_grant(pass: &[u8]) {
         out(b"cancelled", GRAY);
         return;
     }
-    if auth::verify(pass) {
+    let analyst = ANALYST_PENDING.swap(false, Ordering::Relaxed);
+    let verified = if analyst { auth::verify_analyst(pass) } else { auth::verify(pass) };
+    if verified {
         FAILS.store(0, Ordering::Relaxed);
         if login {
             let expiry = crate::interrupts::ticks().saturating_add(SESSION_TICKS);
-            OPERATOR_UNTIL.store(expiry, Ordering::Relaxed);
-            audit::record(audit::SESSION, 0, 1);
-            out(b"operator: 5 minute session", GREEN);
+            SESSION_UNTIL.store(expiry, Ordering::Relaxed);
+            ANALYST.store(analyst, Ordering::Relaxed);
+            // A role transition cannot inherit a previous SECRET grant.
+            if SHELL_CAPS.fetch_and(!CAP_SECRET, Ordering::Relaxed) & CAP_SECRET != 0 {
+                audit::record(audit::REVOKE, 0, CAP_SECRET as u64);
+            }
+            audit::record(audit::SESSION, 0, if analyst { 6 } else { 1 });
+            if analyst { out(b"analyst: 5 minute session", GREEN); }
+            else { out(b"operator: 5 minute session", GREEN); }
             return;
         }
         SHELL_CAPS.fetch_or(CAP_SECRET, Ordering::Relaxed);
@@ -452,7 +484,12 @@ fn finish_grant(pass: &[u8]) {
 
 
 
-fn run_program(arg: &[u8]) {
+pub(crate) fn run_program(arg: &[u8]) {
+    if arg == b"review" && !session_active() {
+        audit::record(audit::SESSION, 0, 3);
+        out(b"login needed for review", RED);
+        return;
+    }
     if arg.is_empty() {
         out(b"usage: run <program>", GRAY);
         out(b"hello badwrite helloelf", GRAY);
@@ -682,6 +719,10 @@ fn stress_command(arg: &[u8]) {
         return;
     }
     let name = &arg[..sp];
+    if !matches!(name, b"exittest" | b"rotest" | b"nxtest") {
+        out(b"exittest rotest nxtest only", RED);
+        return;
+    }
     let mut count: u32 = 0;
     for &b in &arg[sp + 1..] {
         if b.is_ascii_digit() && count < 1000 {
@@ -874,3 +915,70 @@ fn leaktest_command() {
 }
 
 
+
+fn network(arg: &[u8], operator: bool) {
+    match arg {
+        b"allow" | b"deny" if operator => {
+            crate::net::configure(arg == b"allow");
+            audit::record(audit::SESSION, 0, if arg == b"allow" { 4 } else { 5 });
+        }
+        b"allow" | b"deny" => {
+            audit::record(audit::SESSION, 0, 3);
+            out(b"operator only: login", RED);
+            return;
+        }
+        b"" => {}
+        _ => {
+            let mut reply = [0u8; 64];
+            match crate::net::echo(arg, &mut reply) {
+                Some(n) => {
+                    out(b"127.0.0.1 UDP 7000", CYAN);
+                    for chunk in reply[..n].chunks(OUT_WIDTH) { out(chunk, WHITE); }
+                }
+                None => out(b"loopback packet dropped", RED),
+            }
+            return;
+        }
+    }
+    let (open, accepted, dropped) = crate::net::stats();
+    if open { out(b"UDP echo: allowed", GREEN); }
+    else { out(b"UDP echo: denied", GRAY); }
+    out(&label_num(b"accepted: ", accepted), WHITE);
+    out(&label_num(b"dropped: ", dropped), WHITE);
+}
+
+/// Six named virtual files share storage with the ring-3 notes application.
+fn note_file(cmd: &[u8], arg: &[u8]) {
+    let mut parts = arg.splitn(2, |&b| b == b' ');
+    let name = parts.next().unwrap_or_default();
+    let data = parts.next();
+    let [b'n', b'o', b't', b'e', id @ b'1'..=b'6'] = name else {
+        out(b"use note1 to note6", GRAY);
+        return;
+    };
+    let mut packet = [0u8; 64];
+    packet[0] = *id;
+    match (cmd, data) {
+        (b"cat", None) => {
+            if let Some(n) = crate::services::read(&mut packet) {
+                if n == 0 { out(b"(empty)", GRAY); }
+                for row in packet[..n].chunks(OUT_WIDTH) { out(row, WHITE); }
+                audit::record(audit::SERVICE, 0, 9);
+            }
+        }
+        (b"put", Some([])) => out(b"use put note1 text", GRAY),
+        (b"put", Some(_)) | (b"rm", None) => {
+            let text = data.unwrap_or_default();
+            if text.len() > 63 { out(b"text too long", RED); return; }
+            packet[1..1 + text.len()].copy_from_slice(text);
+            let ok = x86_64::instructions::interrupts::without_interrupts(|| {
+                crate::services::write(&packet[..1 + text.len()]).is_some()
+            });
+            if ok {
+                audit::record(audit::SERVICE, 0, 10);
+                out(b"updated", GREEN);
+            } else { out(b"write failed", RED); }
+        }
+        _ => out(b"put note1 text | rm note1", GRAY),
+    }
+}

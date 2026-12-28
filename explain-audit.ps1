@@ -122,8 +122,11 @@ function Sentence($e) {
             switch ([int]$e.Arg) {
                 0 { return "Console logged out." }
                 1 { return "Operator logged in." }
-                2 { return "Operator session expired." }
-                3 { return "A guest attempted an operator command." }
+                2 { return "Console session expired." }
+                3 { return "Console command refused for this role." }
+                4 { return "Operator allowed UDP loopback echo." }
+                5 { return "Operator denied UDP loopback echo." }
+                6 { return "Analyst logged in." }
             }
         }
         18 { return "$who completed $(CallName $e.Arg)." }

@@ -24,7 +24,8 @@ fn slot(id: u8) -> Option<usize> {
 }
 
 pub fn read(buf: &mut [u8; 64]) -> Option<usize> {
-    let row = NOTES.lock()[slot(buf[0])?];
+    let index = slot(buf[0])?;
+    let row = x86_64::instructions::interrupts::without_interrupts(|| NOTES.lock()[index]);
     let n = row[0] as usize;
     buf[..n].copy_from_slice(&row[1..1 + n]);
     Some(n)

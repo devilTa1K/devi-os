@@ -11,3 +11,4 @@ user/hello/*.bin
 __pycache__/
 *.pyc
 deviltalk-notes.img
+src/analyst_config.rs
