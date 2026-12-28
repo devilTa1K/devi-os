@@ -86,6 +86,20 @@ def keyboard_ready(proc):
     raise AssertionError(f"No keyboard acknowledgement\n{display}")
 
 
+def program_ready(proc, saved=0):
+    # Enter gives the keyboard back to the shell. A drawing or disk operation
+    # can take more than one scheduling quantum before the next read_line.
+    end = time.monotonic() + 20
+    while time.monotonic() < end:
+        display = screen(proc)
+        rows = display.split("\n")
+        if ("Input: PROGRAM" in display and len(rows) > 22 and
+                rows[22][2:5] == "< _" and display.count(": saved") >= saved):
+            return
+        time.sleep(.12)
+    raise AssertionError(f"Program did not request a fresh line\n{display}")
+
+
 def enter(proc, line):
     for c in line:
         keypress(proc, {" ": "spc", "-": "minus"}.get(c, c))
@@ -153,24 +167,28 @@ def smoke(exe):
                 expect(p, title)
             request(p, "send-key", keys=[{"type": "qcode", "data": "c"}])
             expect(p, "calc: 6")
-            expect(p, "Input: PROGRAM")
+            program_ready(p)
             enter(p, "50-8")
             expect(p, ": 42")
+            program_ready(p)
             enter(p, "quit")
+            expect(p, "Input: SHELL")
             enter(p, "run send")
             expect(p, "Message (")
-            expect(p, "Input: PROGRAM")
+            program_ready(p)
             enter(p, "parcel")
             expect(p, "queued")
             enter(p, "run recv")
             expect(p, ": parcel")
             enter(p, "run notes")
             expect(p, "1..6 read")
-            expect(p, "Input: PROGRAM")
+            program_ready(p)
             enter(p, "1 alpha")
-            expect(p, ": saved")
+            program_ready(p, saved=1)
             enter(p, "1 beta")
+            program_ready(p, saved=2)
             enter(p, "quit")
+            expect(p, "Input: SHELL")
         data = bytearray(disk.read_bytes())
         assert snapshot(data[512:1024], 1)[1][0] == b"beta"
         assert snapshot(data[1024:1536], 2)[1][0] == b"alpha"
@@ -181,7 +199,7 @@ def smoke(exe):
                 expect(p, expected)
                 enter(p, "run notes")
                 expect(p, "1..6 read")
-                expect(p, "Input: PROGRAM")
+                program_ready(p)
                 enter(p, "1")
                 expect(p, ": " + expected)
             data[512 * (boot_id - 1) + 17] ^= 1
@@ -190,7 +208,7 @@ def smoke(exe):
             expect(p, "writes off")
             enter(p, "run notes")
             expect(p, "1..6 read")
-            expect(p, "Input: PROGRAM")
+            program_ready(p)
             enter(p, "1 refuse")
             expect(p, "save failed")
         assert disk.read_bytes() == data

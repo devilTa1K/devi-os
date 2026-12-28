@@ -1,6 +1,7 @@
 """Exercise real QEMU PS/2 events and inspect the emulated VGA scanout."""
 from pathlib import Path
 import argparse
+import ast
 import struct
 import tempfile
 import time
@@ -47,6 +48,21 @@ def pointer(pixels):
                 pixel(pixels, x+4, y+6) == 0x06101B and
                 pixel(pixels, x+5, y+12) == 0xFFFFFF):
             return x, y
+
+
+def shows_result(frame, digits):
+    # Compare opaque glyph pixels with the kernel bitmap at the display edge.
+    # No kernel debug channel is used to infer the calculator result.
+    font = Path("src/font.rs").read_text().splitlines()[2:97]
+    for col, ch in enumerate(digits):
+        rows = ast.literal_eval(font[ord(ch)-32].strip().rstrip(","))
+        left = 566 + 302 - (len(digits)-col)*10
+        for j, row in enumerate(rows):
+            for i in range(10):
+                opaque = ((row >> (2*i)) & 3) == 3
+                if (pixel(frame, left+i, 184+j) == 0xF1F5FD) != opaque:
+                    return False
+    return True
 
 
 class Desktop:
@@ -122,6 +138,10 @@ def smoke(exe):
             screen.click(685, 293)
             screen.at(588, 136, SALMON)
             print("PASS: PS/2 motion and launcher click")
+            for x, y in ((765, 375), (838, 316), (619, 316), (765, 493)):
+                screen.click(x, y)  # 6 * 7 =
+            screen.wait("graphical result 42", lambda f: shows_result(f, "42"))
+            print("PASS: graphical keypad computes 6 * 7 = 42")
             screen.drag(672, 138, -160, -28)
             screen.at(428, 108, SALMON)
             screen.drag(722, 506, 60, 60)

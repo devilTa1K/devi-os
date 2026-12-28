@@ -8,6 +8,10 @@ Start with [Windows setup and the QEMU checklist](TESTING.md). For a persistent 
 
 ## Desktop
 
+![QEMU capture of the DevilTalk launcher and dock](docs/workspace.png)
+
+[See System and Terminal running together](docs/windows.png). Both images are unedited QEMU screen captures from the automated graphical test.
+
 The QEMU Standard VGA desktop runs at 1024 × 768 with a PS/2 mouse. Right-click for the workspace menu, click the dock to switch windows, drag a title bar to move a window, and pull its lower-right grip to resize it. Press Esc to focus Terminal. See the [desktop walkthrough](TESTING.md#graphical-desktop) for keyboard shortcuts and the QEMU screen test.
 
 The six built-in windows are Workspace, Terminal, Notes, Calculator, System and Audit. These are kernel UI components. Terminal still launches the isolated ring-3 programs with `run <name>`. The graphics driver exposes no user-mode framebuffer. The bitmap font is derived from DejaVu Sans Mono and carries its [own license](FONT-LICENSE.txt).
