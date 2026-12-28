@@ -27,19 +27,12 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP/net.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($test in @("pointer", "windows")) {
+          foreach ($test in @("pointer", "windows", "tree")) {
             rustc +nightly --edition 2021 --test "src/$test.rs" -o "$env:RUNNER_TEMP/$test.exe"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             & "$env:RUNNER_TEMP/$test.exe"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-      - name: Resolve TCP/IP stack for the locked kernel build
-        run: cargo tree --target x86_64-pc-windows-msvc
-      - uses: actions/upload-artifact@v4
-        with:
-          name: resolved-lock
-          path: Cargo.lock
-          retention-days: 1
       - name: Build all user images and kernel
         shell: pwsh
         run: |
@@ -84,6 +77,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-system-x86
           python3 make_iso.py
+      - name: Test file volume
+        run: python3 -u integration_smoke.py
       - name: Test graphics, window controls and PS/2 mouse
         run: python3 -u graphics_smoke.py
       - name: Check text mode, persistence and ISO boot

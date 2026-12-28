@@ -33,6 +33,10 @@ mod fs;
 mod services;
 #[cfg(feature = "notes-disk")]
 mod disk;
+#[cfg(feature = "notes-disk")]
+mod volume;
+mod tree;
+mod files;
 mod shell;
 mod desktop;
 mod video;
@@ -268,7 +272,7 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
     }
     fs::init();
     #[cfg(feature = "notes-disk")]
-    services::mount();
+    { services::mount(); files::mount(); }
 
     video::prepare(&mut mapper, &mut frame_allocator, nx);
     memory::install(mapper, frame_allocator);

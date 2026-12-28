@@ -1,0 +1,194 @@
+//! Shared console filesystem. Ring-3 note and protected ROM handles are separate.
+use crate::tree::*;
+use crate::{audit, shell::{label_num, out}, WHITE, GRAY, CYAN, RED};
+use sha2::{Digest, Sha256};
+
+pub struct Store {
+    pub tree: Tree,
+    pub data: [[u8; MAX]; N],
+    pub stage: [u8; MAX],
+    generation: Option<u64>,
+}
+
+static STORE: spin::Mutex<Store> = spin::Mutex::new(Store {
+    tree: Tree::new(), data: [[0; MAX]; N], stage: [0; MAX], generation: Some(0),
+});
+
+#[cfg(feature = "notes-disk")]
+pub fn mount() {
+    let mut s = STORE.lock();
+    s.generation = crate::volume::mount(&mut s);
+}
+
+fn split(arg: &[u8]) -> (&[u8], &[u8]) {
+    let mut it = arg.splitn(2, |&b| b == b' ');
+    (it.next().unwrap_or_default(), it.next().unwrap_or_default())
+}
+
+fn offset(s: &[u8]) -> Result<usize> {
+    if s.is_empty() { return Ok(0); }
+    core::str::from_utf8(s).ok().and_then(|v| v.parse().ok()).ok_or(b"invalid offset")
+}
+
+fn page(bytes: &[u8], start: usize) -> Result<()> {
+    let data = bytes.get(start..).ok_or(&b"past end"[..])?;
+    if data.is_empty() { out(b"(end)", GRAY); }
+    for line in data.chunks(27).take(4) { out(line, WHITE); }
+    Ok(())
+}
+
+impl Store {
+    fn change(&mut self, id: usize, mut node: Node, size: Option<usize>) -> Result<()> {
+        let old = self.tree.nodes[id];
+        let next = self.generation.and_then(|g| g.checked_add(1)).ok_or(&b"volume offline"[..])?;
+        if let Some(len) = size {
+            node.size = len as u16;
+            node.bank = old.bank ^ 1;
+            node.digest = Sha256::digest(&self.stage[..len]).into();
+        }
+        self.tree.nodes[id] = node;
+        #[cfg(feature = "notes-disk")]
+        if crate::volume::commit(self, next, size.map(|_| id)).is_none() {
+            self.tree.nodes[id] = old;
+            self.generation = None;
+            return Err(b"write failed: offline");
+        }
+        if let Some(len) = size { self.data[id][..len].copy_from_slice(&self.stage[..len]); }
+        self.generation = Some(next);
+        audit::record(audit::VOLUME, 0, next);
+        out(if cfg!(feature = "notes-disk") { b"saved to disk" } else { b"saved in RAM" }, CYAN);
+        Ok(())
+    }
+
+    fn run(&mut self, cmd: &[u8], arg: &[u8]) -> Result<()> {
+        let Some(gen) = self.generation else { return Err(b"files offline"); };
+        let (path, rest) = split(arg);
+        let t = &self.tree;
+        match cmd {
+            b"fs" => {
+                out(if cfg!(feature = "notes-disk") { b"files: IDE persistent" } else { b"files: RAM only" }, CYAN);
+                out(&label_num(b"generation ", gen), WHITE);
+                out(&label_num(b"free entries ", t.nodes[1..].iter().filter(|n| n.kind == 0).count() as u64), WHITE);
+                out(b"8192 bytes/file | fshelp", GRAY);
+            }
+            b"pwd" => {
+                let mut pos = MAX;
+                let mut i = t.cwd;
+                while i != 0 {
+                    let n = t.nodes[i];
+                    self.stage[pos-n.name().len()..pos].copy_from_slice(n.name());
+                    pos -= n.name().len()+1;
+                    self.stage[pos] = b'/';
+                    i = n.parent as usize;
+                }
+                if pos == MAX { pos -= 1; self.stage[pos] = b'/'; }
+                page(&self.stage[pos..], offset(arg)?)?;
+            }
+            b"ls" | b"cd" => {
+                let id = t.resolve(path)?;
+                if !t.directory(id) { return Err(b"not a directory"); }
+                if cmd == b"cd" {
+                    if !rest.is_empty() { return Err(b"cd PATH"); }
+                    self.tree.cwd = if path.is_empty() { 0 } else { id };
+                    return self.run(b"pwd", b"");
+                }
+                let mut count = 0;
+                for n in t.nodes.iter().filter(|n| n.kind != 0 && n.parent as usize == id)
+                    .skip(offset(rest)?).take(4) {
+                    let mut line = [b' '; 27];
+                    line[0] = if n.kind == DIR { b'd' } else { b'-' };
+                    line[2..2+n.name().len()].copy_from_slice(n.name());
+                    out(&line, if n.kind == DIR { CYAN } else { WHITE });
+                    count += 1;
+                }
+                if count == 0 { out(b"(end)", GRAY); }
+            }
+            _ if path.is_empty() => return Err(b"path required"),
+            b"mkdir" | b"touch" | b"put" | b"append" | b"hex" => {
+                let kind = if cmd == b"mkdir" { DIR } else { FILE };
+                let node = t.destination(path, kind)?;
+                let existing = t.child(node.parent as usize, node.name());
+                if matches!(cmd, b"mkdir" | b"touch") && !rest.is_empty() { return Err(b"one path only"); }
+                if kind == DIR {
+                    if existing.is_some() { return Err(b"already exists"); }
+                    return self.change(t.vacant()?, node, None);
+                }
+                let id = match existing {
+                    Some(i) if t.directory(i) => return Err(b"is a directory"),
+                    Some(i) => i,
+                    None => t.vacant()?,
+                };
+                if cmd == b"touch" && existing.is_some() { out(b"exists", GRAY); return Ok(()); }
+                let start = if matches!(cmd,b"append"|b"hex") { t.nodes[id].size as usize } else { 0 };
+                self.stage[..start].copy_from_slice(&self.data[id][..start]);
+                let len = if cmd == b"hex" {
+                    if rest.len()%2 != 0 || !rest.iter().all(u8::is_ascii_hexdigit) { return Err(b"need hex byte pairs"); }
+                    if start + rest.len()/2 > MAX { return Err(b"file too large"); }
+                    for (i, pair) in rest.chunks_exact(2).enumerate() {
+                        self.stage[start+i] = u8::from_str_radix(core::str::from_utf8(pair).unwrap(),16).unwrap();
+                    }
+                    start + rest.len()/2
+                } else {
+                    if start + rest.len() > MAX { return Err(b"file too large"); }
+                    self.stage[start..start+rest.len()].copy_from_slice(rest);
+                    start + rest.len()
+                };
+                self.change(id, node, Some(len))?;
+            }
+            _ => {
+                let id = t.resolve(path)?;
+                let node = t.nodes[id];
+                let len = node.size as usize;
+                match cmd {
+                    b"stat" => {
+                        out(if t.directory(id) { b"directory" } else { b"file" }, CYAN);
+                        out(&label_num(b"bytes ", len as u64), WHITE);
+                    }
+                    b"rm" | b"rmdir" => {
+                        if !rest.is_empty() || (cmd == b"rmdir") != t.directory(id) { return Err(b"rm FILE or rmdir DIR"); }
+                        t.removable(id)?;
+                        self.change(id, Node::EMPTY, None)?;
+                    }
+                    b"mv" | b"cp" => {
+                        if id == 0 { return Err(b"root is fixed"); }
+                        let mut dst = t.destination(rest, node.kind)?;
+                        let parent = dst.parent as usize;
+                        if t.child(parent, dst.name()).is_some() { return Err(b"already exists"); }
+                        if cmd == b"cp" {
+                            if t.directory(id) { return Err(b"copy files only"); }
+                            self.stage[..len].copy_from_slice(&self.data[id][..len]);
+                            self.change(t.vacant()?, dst, Some(len))?;
+                        } else {
+                            if t.under(parent, id) { return Err(b"directory cycle"); }
+                            dst.digest = node.digest;
+                            dst.bank = node.bank;
+                            dst.size = node.size;
+                            self.change(id, dst, None)?;
+                        }
+                    }
+                    _ if t.directory(id) => return Err(b"is a directory"),
+                    b"cat" => page(&self.data[id][..len], offset(rest)?)?,
+                    b"dump" => {
+                        const HEX: &[u8] = b"0123456789abcdef";
+                        let start = offset(rest)?;
+                        if start >= len { return Err(b"(end)"); }
+                        for chunk in self.data[id][start..len].chunks(9).take(4) {
+                            let mut line = [b' '; 27];
+                            for (i, &b) in chunk.iter().enumerate() {
+                                line[3*i] = HEX[(b>>4) as usize];
+                                line[3*i+1] = HEX[(b&15) as usize];
+                            }
+                            out(&line, WHITE);
+                        }
+                    }
+                    _ => return Err(b"unknown action"),
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn command(cmd: &[u8], arg: &[u8]) {
+    if let Err(e) = STORE.lock().run(cmd, arg) { out(e, RED); }
+}

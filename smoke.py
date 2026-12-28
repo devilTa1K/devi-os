@@ -102,7 +102,7 @@ def program_ready(proc, saved=0):
 
 def enter(proc, line):
     for c in line:
-        keypress(proc, {" ": "spc", "-": "minus"}.get(c, c))
+        keypress(proc, {" ": "spc", "-": "minus", "/": "slash", ".": "dot"}.get(c, c))
     # Check the actual input row, not a prior command's output.
     end = time.monotonic() + 4
     while time.monotonic() < end:
@@ -117,13 +117,14 @@ def enter(proc, line):
 
 
 @contextlib.contextmanager
-def boot(folder, exe, number, optical=False):
+def boot(folder, exe, number, optical=False, files=False):
     medium = (["-boot", "d", "-cdrom", "deviltalk.iso"] if optical else
               ["-drive", "format=raw,if=ide,index=0,snapshot=on,file=boot.bin"])
     with subprocess.Popen([exe, "-machine", "pc", "-cpu", "max", "-smp", "1",
                            "-display", "none", "-vga", "std", "-nic", "none", "-qmp", "stdio", "-no-reboot",
                            "-serial", f"file:serial{number}.log",
                            *medium,
+                           *(["-drive", "format=raw,if=ide,index=2,file=files.img"] if files else []),
                            "-drive", "format=raw,if=ide,index=1,file=test.img"],
                           cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as proc:

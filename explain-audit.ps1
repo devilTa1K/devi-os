@@ -118,6 +118,7 @@ function Sentence($e) {
         9 { return "$who read the secret file." }
         11 { return "$who ended itself normally (exit code $($e.Arg))." }
         12 { return FocusSentence $e }
+        20 { return "Shared files committed generation $($e.Arg)." }
         19 {
             switch ([int]$e.Arg) {
                 0 { return "Console logged out." }

@@ -45,7 +45,7 @@ fn clear_output() {
 
 /// Print one line in the output window. Longer text is cut; only printable
 /// ASCII is drawn, so file contents cannot inject odd characters.
-fn out(s: &[u8], color: u8) {
+pub(crate) fn out(s: &[u8], color: u8) {
     let row = OUT_ROW.load(Ordering::Relaxed);
     if row > OUT_LAST {
         return;
@@ -190,16 +190,25 @@ fn run(line: &[u8]) {
         b"uptime" => out(&label_num(b"ticks: ", crate::interrupts::ticks()), CYAN),
         b"help2" => {
             out(b"login logout whoami uptime", WHITE);
-            out(b"net put rm stress leaktest", WHITE);
+            out(b"net fshelp stress leaktest", WHITE);
             out(b"admin: tamper repair forge", GRAY);
             out(b"smaptest overflow: halt", RED);
         }
         b"help" => help(),
         b"net" => network(arg, operator),
-        b"ls" => { ls(); out(b"note1..note6 (shared)", CYAN); }
-        b"cat" if arg.starts_with(b"note") && arg != b"notes.txt" => note_file(cmd, arg),
-        b"put" | b"rm" => note_file(cmd, arg),
-        b"cat" => cat(arg),
+        b"lsrom" => { ls(); out(b"note1..note6 (shared)", CYAN); }
+        b"fshelp" => {
+            out(b"ls cd pwd mkdir rmdir stat", WHITE);
+            out(b"put append cat touch rm", WHITE);
+            out(b"cp mv hex dump lsrom", WHITE);
+            out(b"ls/cat/dump PATH [offset]", GRAY);
+        }
+        b"cat" | b"put" | b"rm" if matches!(arg.split(|&c| c == b' ').next(),
+            Some([b'n',b'o',b't',b'e',b'1'..=b'6'])) => note_file(cmd, arg),
+        b"cat" if fs::find(arg).is_some() => cat(arg),
+        b"ls" | b"cd" | b"pwd" | b"stat" | b"mkdir" | b"touch" | b"append" | b"cat"
+        | b"put" | b"rm" | b"rmdir" | b"cp" | b"mv" | b"fs" | b"hex" | b"dump"
+            => crate::files::command(cmd, arg),
         b"log" => show_log(),
         b"caps" => caps(),
         b"grant" => change_cap(arg, true),
@@ -599,7 +608,7 @@ pub fn redraw_input() {
 
 
 /// A line made of a label and a number, for the `mem` command.
-fn label_num(label: &[u8], n: u64) -> [u8; OUT_WIDTH] {
+pub(crate) fn label_num(label: &[u8], n: u64) -> [u8; OUT_WIDTH] {
     let mut line = [b' '; OUT_WIDTH];
     let mut i = 0usize;
     for &b in label {

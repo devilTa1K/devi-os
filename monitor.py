@@ -7,7 +7,7 @@ import runpy
 import struct
 
 launches = runpy.run_path(str(Path(__file__).with_name("check-images.py")))["launches"]
-NAMES = "unknown boot start denied killed grant revoke sandbox auth-fail secret-read bad-pointer exit focus reap image-1 image-2 image-3 image-4 service session".split()
+NAMES = "unknown boot start denied killed grant revoke sandbox auth-fail secret-read bad-pointer exit focus reap image-1 image-2 image-3 image-4 service session files".split()
 
 
 def events(path):

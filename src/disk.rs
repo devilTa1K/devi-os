@@ -24,27 +24,27 @@ pub fn status() -> &'static [u8] {
     }
 }
 
-// Only called at boot or from the syscall gate with interrupts disabled.
+// Primary slave is reserved for notes. Secondary master belongs to volume.
 // The guest has one CPU and no competing IDE controller driver.
 fn put(port: u16, value: u8) {
     // SAFETY: this private driver uses only fixed legacy ATA registers.
     unsafe { Port::<u8>::new(port).write(value); }
 }
 
-fn status_byte() -> u8 {
-    // SAFETY: read the primary channel alternate status register.
-    unsafe { Port::<u8>::new(0x3f6).read() }
+fn status_byte(alt: u16) -> u8 {
+    // SAFETY: read the channel alternate status register.
+    unsafe { Port::<u8>::new(alt).read() }
 }
 
-fn settle() {
-    for _ in 0..4 { let _ = status_byte(); }
+fn settle(alt: u16) {
+    for _ in 0..4 { let _ = status_byte(alt); }
 }
 
-fn wait(data: bool) -> Option<()> {
+fn wait(alt: u16, data: bool) -> Option<()> {
     // Disk flushes on a busy VM can outlast a tight 100k-poll loop.
     // Keep a finite ceiling even though timer IRQs are disabled here.
     for _ in 0..1_000_000 {
-        let s = status_byte();
+        let s = status_byte(alt);
         if s == 0 || s == 0xff { return None; }
         if s & 0x80 != 0 { core::hint::spin_loop(); continue; }
         if s & 0x21 != 0 { return None; }
@@ -57,18 +57,24 @@ fn transfer(lba: u8, sector: &mut [u8; 512], write: bool) -> Option<()> {
     if lba > 2 || (write && (lba == 0 || !ONLINE.load(Ordering::Relaxed))) {
         return None;
     }
-    put(0x3f6, 2); // polling, no IRQ
-    put(0x1f6, 0xf0); // LBA28, slave only
-    settle();
-    wait(false)?;
-    put(0x1f2, 1);
-    put(0x1f3, lba);
-    put(0x1f4, 0);
-    put(0x1f5, 0);
-    put(0x1f7, if write { 0x30 } else { 0x20 });
-    settle();
-    wait(true)?;
-    let mut data = Port::<u16>::new(0x1f0);
+    pio(false, lba as usize, sector, write)
+}
+
+pub(super) fn pio(files: bool, lba: usize, sector: &mut [u8; 512], write: bool) -> Option<()> {
+    if lba >= 2048 || (write && lba == 0) { return None; }
+    let (base, alt) = if files { (0x170, 0x376) } else { (0x1f0, 0x3f6) };
+    put(alt, 2); // polling, no IRQ
+    put(base + 6, if files { 0xe0 } else { 0xf0 });
+    settle(alt);
+    wait(alt, false)?;
+    put(base + 2, 1);
+    put(base + 3, lba as u8);
+    put(base + 4, (lba >> 8) as u8);
+    put(base + 5, 0);
+    put(base + 7, if write { 0x30 } else { 0x20 });
+    settle(alt);
+    wait(alt, true)?;
+    let mut data = Port::<u16>::new(base);
     for pair in sector.chunks_exact_mut(2) {
         // SAFETY: DRQ set, exactly 256 words in one PIO sector.
         unsafe {
@@ -76,13 +82,13 @@ fn transfer(lba: u8, sector: &mut [u8; 512], write: bool) -> Option<()> {
             else { pair.copy_from_slice(&data.read().to_le_bytes()); }
         }
     }
-    settle();
-    wait(false)?;
+    settle(alt);
+    wait(alt, false)?;
     if write {
-        put(0x1f7, 0xe7); // FLUSH CACHE
-        settle();
-        if wait(false).is_none() {
-            FAILURE.store(2, Ordering::Relaxed);
+        put(base + 7, 0xe7); // FLUSH CACHE
+        settle(alt);
+        if wait(alt, false).is_none() {
+            if !files { FAILURE.store(2, Ordering::Relaxed); }
             return None;
         }
     }

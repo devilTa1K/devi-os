@@ -8,8 +8,8 @@ try {
     if ($LASTEXITCODE) { throw 'Kernel image build failed' }
     $boot = 'target/x86_64-deviltalk/debug/bootimage-deviltalk.bin'
     if (-not (Test-Path -LiteralPath $boot -PathType Leaf)) { throw "Missing $boot" }
-    $disk = Join-Path $PSScriptRoot 'deviltalk-notes.img'
-    $tag = 'DT-NOTES-V1-QEMU'
+    function Initialize-GuestImage($name, $tag) {
+    $disk = Join-Path $PSScriptRoot $name
     if (-not (Test-Path -LiteralPath $disk)) {
         $file = [IO.File]::Open($disk, 'CreateNew', 'Write', 'None')
         try {
@@ -29,6 +29,9 @@ try {
             throw 'Wrong disk signature'
         }
     } finally { $file.Dispose() }
-    & qemu-system-x86_64 -machine pc -vga std -cpu max -smp 1 -no-reboot -serial file:serial.log -drive "format=raw,if=ide,index=0,snapshot=on,file=$boot" -drive "format=raw,if=ide,index=1,file=deviltalk-notes.img"
+    }
+    Initialize-GuestImage 'deviltalk-notes.img' 'DT-NOTES-V1-QEMU'
+    Initialize-GuestImage 'deviltalk-files.img' 'DT-FILES-V1-QEMU'
+    & qemu-system-x86_64 -machine pc -vga std -cpu max -smp 1 -no-reboot -serial file:serial.log -drive "format=raw,if=ide,index=0,snapshot=on,file=$boot" -drive "format=raw,if=ide,index=1,file=deviltalk-notes.img" -drive "format=raw,if=ide,index=2,file=deviltalk-files.img"
     if ($LASTEXITCODE) { throw "QEMU exited with code $LASTEXITCODE" }
 } finally { Pop-Location }
