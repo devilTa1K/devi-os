@@ -9,7 +9,6 @@ use alloc::vec::Vec;
 use bootloader::bootinfo::MemoryRegionType;
 use bootloader::{entry_point, BootInfo};
 use core::panic::PanicInfo;
-use core::sync::atomic::{AtomicUsize, Ordering};
 use x86_64::structures::paging::{OffsetPageTable, Translate};
 use x86_64::VirtAddr;
 
@@ -46,9 +45,7 @@ const GRAY: u8 = 0x07;
 
 const INPUT_ROW: usize = 22;
 const INPUT_COL: usize = 4;
-const INPUT_MAX: usize = 70;
 
-static CURSOR: AtomicUsize = AtomicUsize::new(0);
 
 fn put_char(row: usize, col: usize, ch: u8, color: u8) {
     if row >= ROWS || col >= COLS {
@@ -137,34 +134,6 @@ fn draw_logo() {
     put_str(12, 35, b"Devil", RED);
     put_str(12, 40, b"Talk", WHITE);
     put_str(13, 32, b"SECURE BY DESIGN", GRAY);
-}
-
-/// Called by the keyboard task for every decoded character.
-/// Untrusted input: accept only printable ASCII and cap the line length.
-fn typed_char(c: char) {
-    let pos = CURSOR.load(Ordering::Relaxed);
-    match c {
-        '\n' => {
-            crate::audit::handle_enter(pos);
-            for i in 0..INPUT_MAX {
-                put_char(INPUT_ROW, INPUT_COL + i, b' ', WHITE);
-            }
-            CURSOR.store(0, Ordering::Relaxed);
-        }
-        '\u{8}' => {
-            if pos > 0 {
-                put_char(INPUT_ROW, INPUT_COL + pos - 1, b' ', WHITE);
-                CURSOR.store(pos - 1, Ordering::Relaxed);
-            }
-        }
-        c if c.is_ascii() && !c.is_ascii_control() => {
-            if pos < INPUT_MAX {
-                put_char(INPUT_ROW, INPUT_COL + pos, c as u8, WHITE);
-                CURSOR.store(pos + 1, Ordering::Relaxed);
-            }
-        }
-        _ => {}
-    }
 }
 
 fn show_translation(row: usize, label: &[u8], addr: VirtAddr, mapper: &OffsetPageTable) {

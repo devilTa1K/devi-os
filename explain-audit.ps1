@@ -118,6 +118,14 @@ function Sentence($e) {
         9 { return "$who read the secret file." }
         11 { return "$who ended itself normally (exit code $($e.Arg))." }
         12 { return FocusSentence $e }
+        19 {
+            switch ([int]$e.Arg) {
+                0 { return "Console logged out." }
+                1 { return "Operator logged in." }
+                2 { return "Operator session expired." }
+                3 { return "A guest attempted an operator command." }
+            }
+        }
         18 { return "$who completed $(CallName $e.Arg)." }
         13 { return "$who was cleaned up: $($e.Arg) memory frames and its kernel stack were returned for reuse." }
         10 { return "$who passed a pointer the kernel refused (it pointed outside the thread's own buffer). Nothing was written. Pointer: $(PtrText $e.Arg)." }

@@ -34,3 +34,14 @@ jobs:
           cargo build --locked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo build --locked --all-features
+      - name: Boot and exercise disposable QEMU disks
+        timeout-minutes: 16
+        shell: pwsh
+        run: |
+          cargo install bootimage --version 0.10.3 --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo bootimage --features notes-disk
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          choco install qemu -y --no-progress
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python smoke.py --qemu "C:\Program Files\qemu\qemu-system-x86_64.exe"

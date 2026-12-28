@@ -19,6 +19,9 @@ static INPUT: Mutex<([u8; MAX], usize)> = Mutex::new(([0; MAX], 0));
 static OUT_ROW: AtomicUsize = AtomicUsize::new(OUT_FIRST);
 
 /// True while the shell is waiting for a passphrase (input is masked).
+static LOGIN_PENDING: AtomicBool = AtomicBool::new(false);
+static OPERATOR_UNTIL: AtomicU64 = AtomicU64::new(0);
+const SESSION_TICKS: u64 = 18 * 300;
 static AWAITING: AtomicBool = AtomicBool::new(false);
 static FAILS: AtomicU32 = AtomicU32::new(0);
 /// grant is locked until this tick count (about 18 ticks per second).
@@ -146,7 +149,34 @@ fn run(line: &[u8]) {
         arg = &arg[1..];
     }
 
+    let operator = operator_active();
+    if matches!(cmd, b"tamper" | b"repair" | b"forge" | b"smaptest" | b"overflow")
+        && !operator {
+        audit::record(audit::SESSION, 0, 3);
+        out(b"operator only: login", RED);
+        return;
+    }
     match cmd {
+        b"login" => {
+            if operator { out(b"already operator", GRAY); }
+            else { begin_grant(true); }
+        }
+        b"logout" => {
+            end_session(0);
+            out(b"guest: SECRET revoked", GREEN);
+        }
+        b"whoami" => {
+            if operator { out(b"operator", GREEN); }
+            else { out(b"guest", GRAY); }
+            caps();
+        }
+        b"uptime" => out(&label_num(b"ticks: ", crate::interrupts::ticks()), CYAN),
+        b"help2" => {
+            out(b"login logout whoami uptime", WHITE);
+            out(b"stress <prog> <n> leaktest", WHITE);
+            out(b"admin: tamper repair forge", GRAY);
+            out(b"smaptest overflow: halt", RED);
+        }
         b"help" => help(),
         b"ls" => ls(),
         b"cat" => cat(arg),
@@ -200,10 +230,10 @@ fn run(line: &[u8]) {
 }
 
 fn help() {
-    out(b"apps run <name> disk help", WHITE);
+    out(b"apps run <name> disk help2", WHITE);
     out(b"grant|revoke secret", WHITE);
     out(b"ps [tid] kill <tid> export", WHITE);
-    out(b"ls cat log caps mem threads", RED);
+    out(b"ls cat log caps mem threads", WHITE);
 }
 
 fn ls() {
@@ -286,7 +316,7 @@ fn change_cap(arg: &[u8], grant: bool) {
         return;
     }
     if grant {
-        begin_grant();
+        begin_grant(false);
         return;
         
         
@@ -350,11 +380,27 @@ fn overflow() {
 
 
 
-/// `grant secret` starts here: ask for the passphrase, unless locked out.
-fn begin_grant() {
+fn end_session(reason: u64) {
+    OPERATOR_UNTIL.store(0, Ordering::Relaxed);
+    if SHELL_CAPS.fetch_and(!CAP_SECRET, Ordering::Relaxed) & CAP_SECRET != 0 {
+        audit::record(audit::REVOKE, 0, CAP_SECRET as u64);
+    }
+    audit::record(audit::SESSION, 0, reason);
+}
+
+fn operator_active() -> bool {
+    let expiry = OPERATOR_UNTIL.load(Ordering::Relaxed);
+    if expiry == 0 { return false; }
+    if crate::interrupts::ticks() < expiry { return true; }
+    end_session(2);
+    false
+}
+
+/// Login and grant secret: ask for the passphrase, unless locked out.
+fn begin_grant(login: bool) {
     let now = crate::interrupts::ticks();
     if now < LOCKED_UNTIL.load(Ordering::Relaxed) {
-        out(b"grant is locked, wait", RED);
+        out(b"login/grant locked, wait", RED);
         out(b"(about 30 s after 3 fails)", GRAY);
         return;
     }
@@ -362,6 +408,7 @@ fn begin_grant() {
         out(b"keyboard busy", RED);
         return;
     }
+    LOGIN_PENDING.store(login, Ordering::Relaxed);
     AWAITING.store(true, Ordering::Relaxed);
     out(b"enter passphrase + Enter", CYAN);
     out(b"(masked, empty = cancel)", GRAY);
@@ -370,12 +417,20 @@ fn begin_grant() {
 /// Called with the typed passphrase when Enter is pressed in passphrase mode.
 fn finish_grant(pass: &[u8]) {
     clear_output();
+    let login = LOGIN_PENDING.swap(false, Ordering::Relaxed);
     if pass.is_empty() {
-        out(b"grant cancelled", GRAY);
+        out(b"cancelled", GRAY);
         return;
     }
     if auth::verify(pass) {
         FAILS.store(0, Ordering::Relaxed);
+        if login {
+            let expiry = crate::interrupts::ticks().saturating_add(SESSION_TICKS);
+            OPERATOR_UNTIL.store(expiry, Ordering::Relaxed);
+            audit::record(audit::SESSION, 0, 1);
+            out(b"operator: 5 minute session", GREEN);
+            return;
+        }
         SHELL_CAPS.fetch_or(CAP_SECRET, Ordering::Relaxed);
         audit::record(audit::GRANT, 0, CAP_SECRET as u64);
         out(b"SECRET granted", GREEN);
@@ -387,7 +442,7 @@ fn finish_grant(pass: &[u8]) {
         if n >= 3 {
             FAILS.store(0, Ordering::Relaxed);
             LOCKED_UNTIL.store(crate::interrupts::ticks() + LOCKOUT_TICKS, Ordering::Relaxed);
-            out(b"3 fails: grant locked", RED);
+            out(b"3 fails: auth locked", RED);
             out(b"for about 30 seconds", GRAY);
         } else {
             out(b"(logged to audit)", GRAY);

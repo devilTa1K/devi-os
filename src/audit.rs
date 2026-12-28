@@ -19,6 +19,7 @@ pub const BADPTR: u8 = 10;
 pub const EXIT: u8 = 11;
 pub const FOCUS: u8 = 12;
 pub const REAP: u8 = 13;
+pub const SESSION: u8 = 19;
 pub const SERVICE: u8 = 18;
 const IMAGE_FIRST: u8 = 14;
 const IMAGE_LAST: u8 = 17;
@@ -173,6 +174,7 @@ fn kind_name(k: u8) -> &'static [u8; 5] {
         BADPTR => b"BADPT",
         EXIT => b"EXIT ",
         FOCUS => b"FOCUS",
+        SESSION => b"LOGIN",
         SERVICE => b"APP  ",
         REAP => b"REAP ",
         IMAGE_FIRST..=IMAGE_LAST => b"IMAGE",
@@ -206,6 +208,10 @@ fn arg_name(kind: u8, arg: u64) -> &'static [u8; 8] {
         (FOCUS, 5) => b"PASS-ON ",
         (FOCUS, 6) => b"PASS-OFF",
         (IMAGE_FIRST..=IMAGE_LAST, _) => b"SHA-256 ",
+        (SESSION, 0) => b"LOGOUT  ",
+        (SESSION, 1) => b"OPERATOR",
+        (SESSION, 2) => b"EXPIRED ",
+        (SESSION, 3) => b"REFUSED ",
         (SERVICE, 9) => b"NOTEREAD",
         (SERVICE, 10) => b"NOTESAVE",
         (SERVICE, 11) => b"SEND    ",
@@ -284,7 +290,7 @@ pub fn draw_panel() {
 }
 
 pub fn init() {
-    put_str(2, 2, b"Commands: type tamper (forge a log entry) or repair, then Enter", GRAY);
+    put_str(2, 2, b"DevilTalk audit monitor", GRAY);
     record(BOOT, 0, 0);
     draw_panel();
 }
@@ -300,29 +306,6 @@ pub extern "C" fn monitor() -> ! {
         if n % 3_000_000 == 0 {
             draw_panel();
         }
-    }
-}
-
-fn read_cell(row: usize, col: usize) -> u8 {
-    let offset = (row * crate::COLS + col) * 2;
-    // SAFETY: callers pass cells inside the 80x25 text buffer (the input
-    // line), which is mapped; we only read it.
-    unsafe { crate::VGA.add(offset).read_volatile() }
-}
-
-/// Called when Enter is pressed. `len` is how many characters were typed.
-pub fn handle_enter(len: usize) {
-    if len == 0 || len > 16 {
-        return;
-    }
-    let mut buf = [0u8; 16];
-    for i in 0..len {
-        buf[i] = read_cell(crate::INPUT_ROW, crate::INPUT_COL + i);
-    }
-    match &buf[..len] {
-        b"tamper" => tamper(),
-        b"repair" => repair(),
-        _ => {}
     }
 }
 
