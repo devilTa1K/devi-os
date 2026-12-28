@@ -15,7 +15,7 @@ function Who($t) {
     return "Thread $k"
 }
 function CallName($n) {
-    switch ([int]$n) { 1 { "PRINT" } 2 { "NETWORK" } 3 { "FILES" } 5 { "AUDIT_READ" } 8 { "INPUT" } default { "unknown call $n" } }
+    switch ([int]$n) { 1 { "PRINT" } 2 { "NETWORK" } 3 { "FILES" } 5 { "AUDIT_READ" } 8 { "INPUT" } 9 { "NOTE_READ" } 10 { "NOTE_WRITE" } 11 { "SEND" } 12 { "RECEIVE" } default { "unknown call $n" } }
 }
 function CapList($bits) {
     $b = [int64]$bits
@@ -26,6 +26,9 @@ function CapList($bits) {
     if ($b -band 8) { $l += "SECRET" }
     if ($b -band 16) { $l += "AUDIT_READ" }
     if ($b -band 32) { $l += "INPUT" }
+    if ($b -band 64) { $l += "NOTES" }
+    if ($b -band 128) { $l += "SEND" }
+    if ($b -band 256) { $l += "RECEIVE" }
     if ($l.Count -eq 0) { return "no capabilities" }
     return ($l -join ", ")
 }
@@ -115,6 +118,7 @@ function Sentence($e) {
         9 { return "$who read the secret file." }
         11 { return "$who ended itself normally (exit code $($e.Arg))." }
         12 { return FocusSentence $e }
+        18 { return "$who completed $(CallName $e.Arg)." }
         13 { return "$who was cleaned up: $($e.Arg) memory frames and its kernel stack were returned for reuse." }
         10 { return "$who passed a pointer the kernel refused (it pointed outside the thread's own buffer). Nothing was written. Pointer: $(PtrText $e.Arg)." }
         default { return "Unknown event type $($e.Kind)." }

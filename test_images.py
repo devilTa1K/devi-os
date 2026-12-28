@@ -7,7 +7,7 @@ from pathlib import Path
 
 check = runpy.run_path(str(Path(__file__).with_name("check-images.py")))["check"]
 digest = bytes.fromhex("00" + "ff" * 31)
-images = {digest.hex(): "sample.elf"}
+images = {digest.hex(): "calc.elf"}
 events = [(2, 123, 33)] + [(14 + i, 123, n) for i, n in enumerate(struct.unpack(">4Q", digest))]
 
 

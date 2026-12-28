@@ -22,3 +22,6 @@ opt-level = 3
 run-args = ["-cpu", "max", "-serial", "file:serial.log", "-no-reboot", "-d", "cpu_reset", "-D", "qemu.log"]
 
 
+[features]
+default = []
+notes-disk = []

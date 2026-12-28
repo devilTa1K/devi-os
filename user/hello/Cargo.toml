@@ -11,6 +11,11 @@ nxtest = []
 exittest = []
 echo = []
 snoop = []
+calc = []
+notes = []
+send = []
+recv = []
+review = []
 
 [profile.release]
 panic = "abort"

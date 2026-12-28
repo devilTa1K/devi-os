@@ -19,6 +19,7 @@ pub const BADPTR: u8 = 10;
 pub const EXIT: u8 = 11;
 pub const FOCUS: u8 = 12;
 pub const REAP: u8 = 13;
+pub const SERVICE: u8 = 18;
 const IMAGE_FIRST: u8 = 14;
 const IMAGE_LAST: u8 = 17;
 
@@ -172,6 +173,7 @@ fn kind_name(k: u8) -> &'static [u8; 5] {
         BADPTR => b"BADPT",
         EXIT => b"EXIT ",
         FOCUS => b"FOCUS",
+        SERVICE => b"APP  ",
         REAP => b"REAP ",
         IMAGE_FIRST..=IMAGE_LAST => b"IMAGE",
         _ => b"???? ",
@@ -204,6 +206,10 @@ fn arg_name(kind: u8, arg: u64) -> &'static [u8; 8] {
         (FOCUS, 5) => b"PASS-ON ",
         (FOCUS, 6) => b"PASS-OFF",
         (IMAGE_FIRST..=IMAGE_LAST, _) => b"SHA-256 ",
+        (SERVICE, 9) => b"NOTEREAD",
+        (SERVICE, 10) => b"NOTESAVE",
+        (SERVICE, 11) => b"SEND    ",
+        (SERVICE, 12) => b"RECEIVE ",
         (REAP, _) => b"FREED   ",
         (START, _) => b"RING 3  ",
         (BOOT, _) => b"        ",

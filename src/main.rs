@@ -29,6 +29,9 @@ mod auth_config;
 mod serial;
 mod programs;
 mod fs;
+mod services;
+#[cfg(feature = "notes-disk")]
+mod disk;
 mod shell;
 mod task;
 
@@ -277,6 +280,8 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
         }
     }
     fs::init();
+    #[cfg(feature = "notes-disk")]
+    services::mount();
 
     memory::install(mapper, frame_allocator);
     memory::record_kernel_p4();

@@ -168,6 +168,13 @@ fn run(line: &[u8]) {
         b"run" => run_program(arg),
         b"mem" => mem_command(),
         b"mem2" => mem2_command(),
+        b"disk" => out(crate::services::status(), CYAN),
+        b"apps" => {
+            out(b"echo calc notes send recv", WHITE);
+            out(b"review hello helloelf data", WHITE);
+            out(b"rotest nxtest badwrite", WHITE);
+            out(b"exittest snoop", WHITE);
+        }
         b"ps" => ps_command(arg),
         b"kill" => kill_command(arg),
         b"threads" => threads_command(),
@@ -193,10 +200,10 @@ fn run(line: &[u8]) {
 }
 
 fn help() {
-    out(b"ls cat log caps run <prog>", WHITE);
+    out(b"apps run <name> disk help", WHITE);
     out(b"grant|revoke secret", WHITE);
     out(b"ps [tid] kill <tid> export", WHITE);
-    out(b"smaptest overflow: halt", RED);
+    out(b"ls cat log caps mem threads", RED);
 }
 
 fn ls() {
@@ -395,7 +402,7 @@ fn run_program(arg: &[u8]) {
         out(b"usage: run <program>", GRAY);
         out(b"hello badwrite helloelf", GRAY);
         out(b"data rotest nxtest exittest", GRAY);
-        out(b"echo snoop", GRAY);
+        out(b"apps lists all programs", GRAY);
         return;
     }
     let p = match crate::programs::find(arg) {
@@ -410,10 +417,16 @@ fn run_program(arg: &[u8]) {
         out(why, GRAY);
         return;
     }
-    if crate::programs::run(p) {
+    // Publish keyboard focus before a new thread can issue its first read.
+    let started = x86_64::instructions::interrupts::without_interrupts(|| {
+        if !crate::programs::run(p) { return false; }
         out(b"started in ring 3", CYAN);
-        crate::input::set_foreground(crate::scheduler::last_thread_id());
-    } else {
+        if p.caps & crate::syscall::CAP_INPUT != 0 {
+            crate::input::set_foreground(crate::scheduler::last_thread_id());
+        }
+        true
+    });
+    if !started {
         out(b"could not start program", RED);
     }
 }
@@ -442,6 +455,21 @@ pub fn program_out(tid: usize, msg: &[u8]) {
         }
         line[i] = if (0x20..0x7f).contains(&b) { b } else { b'.' };
         i += 1;
+    }
+    // Scroll only program output, retaining the newest four rows.
+    if OUT_ROW.load(Ordering::Relaxed) > OUT_LAST {
+        for r in OUT_FIRST..OUT_LAST {
+            for c in OUT_COL..OUT_COL + OUT_WIDTH {
+                // SAFETY: both cells lie inside the VGA text window.
+                unsafe {
+                    let dst = crate::VGA.add((r * 80 + c) * 2);
+                    let src = dst.add(160);
+                    core::ptr::write_volatile(dst, core::ptr::read_volatile(src));
+                    core::ptr::write_volatile(dst.add(1), core::ptr::read_volatile(src.add(1)));
+                }
+            }
+        }
+        OUT_ROW.store(OUT_LAST, Ordering::Relaxed);
     }
     out(&line, CYAN);
 }

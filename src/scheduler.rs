@@ -221,6 +221,8 @@ pub fn kill_current() -> Option<usize> {
     let id = s.current;
     s.threads[id].dead = true;
     s.threads[id].caps = 0;
+    drop(guard);
+    crate::input::release(id);
     Some(id)
 }
 

@@ -1,0 +1,36 @@
+name: DevilTalk build
+on:
+  push:
+    branches: [deviltalk/m1-process-audit]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Host tests
+        shell: pwsh
+        run: |
+          python -m unittest discover -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup toolchain install nightly --profile minimal --component rust-src,llvm-tools-preview
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustc +nightly --edition 2021 --test user/hello/src/math.rs -o "$env:RUNNER_TEMP/math.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/math.exe"
+      - name: Build all user images and kernel
+        shell: pwsh
+        run: |
+          @(
+            'pub const ROUNDS: u32 = 20000;',
+            'pub const SALT: [u8; 16] = [0; 16];',
+            'pub const HASH: [u8; 32] = [0; 32];'
+          ) | Set-Content -Encoding ascii src/auth_config.rs
+          ./build-user.ps1
+          cargo build --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked --all-features

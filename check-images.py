@@ -5,6 +5,14 @@ import struct
 from pathlib import Path
 
 
+EXPECTED = {
+    "hello.bin": 1, "badwrite.bin": 1, "hello_seg.elf": 1, "data.elf": 1,
+    "rotest.elf": 1, "nxtest.elf": 1, "exittest.elf": 1, "snoop.elf": 33,
+    "echo.elf": 33, "calc.elf": 33, "notes.elf": 97, "send.elf": 161,
+    "recv.elf": 257, "review.elf": 17,
+}
+
+
 def launches(lines):
     head = bytes(32)
     expected = 0
@@ -47,7 +55,7 @@ def check(lines, images):
     for tid, caps, digest in records:
         if digest not in images:
             raise ValueError(f"thread {tid}: unknown image {digest}")
-        if caps & ~33:
+        if caps != EXPECTED.get(images[digest]):
             raise ValueError(f"thread {tid}: unexpected capabilities {caps}")
     return records
 
@@ -59,7 +67,7 @@ if __name__ == "__main__":
     folder = Path(__file__).resolve().parent / "user" / "hello"
     try:
         images = {hashlib.sha256(p.read_bytes()).hexdigest(): p.name
-                  for p in folder.iterdir() if p.suffix in {".elf", ".bin"}}
+                  for p in folder.iterdir() if p.name in EXPECTED}
         with args.log.open(encoding="ascii") as stream:
             for tid, caps, digest in check(stream, images):
                 print(f"t{tid} {images[digest]} caps={caps} SHA-256={digest}")
