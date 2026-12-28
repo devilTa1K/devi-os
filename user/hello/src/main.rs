@@ -36,7 +36,7 @@ fn idle() -> ! {
 }
 
 // ---- hello (the default program) ----
-#[cfg(not(any(feature = "bad", feature = "data", feature = "rotest", feature = "nxtest", feature = "exittest", feature = "echo", feature = "snoop")))]
+#[cfg(not(any(feature = "bad", feature = "data", feature = "rotest", feature = "nxtest", feature = "exittest", feature = "echo", feature = "snoop", feature = "calc", feature = "notes", feature = "send", feature = "recv", feature = "review")))]
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
     write(b"Hello from Rust!");
@@ -278,3 +278,102 @@ pub extern "C" fn _start() -> ! {
     idle()
 }
 
+
+#[cfg(feature = "calc")]
+#[unsafe(no_mangle)]
+pub extern "C" fn _start() -> ! {
+    hello::print(b"calc: 6 * 7 or quit");
+    let mut buf = [0; 64];
+    while let Some(line) = hello::read(&mut buf) {
+        if line == b"quit" { break; }
+        match hello::math::calculate(line) {
+            Some(n) => hello::print(hello::math::decimal(n, &mut [0; 20])),
+            None => hello::print(b"invalid or overflow"),
+        }
+    }
+    hello::exit(0)
+}
+
+#[cfg(feature = "notes")]
+#[unsafe(no_mangle)]
+pub extern "C" fn _start() -> ! {
+    hello::print(b"1..6 read, 1 text set");
+    hello::print(b"del 1 erase, quit end");
+    let mut input = [0; 64];
+    let mut buf = [0; 64];
+    while let Some(line) = hello::read(&mut input) {
+        match line {
+            b"quit" => break,
+            [slot @ b'1'..=b'6'] => match hello::note_read(*slot, &mut buf) {
+                Some([]) => hello::print(b"(empty)"),
+                Some(data) => hello::print(data),
+                None => hello::print(b"read failed"),
+            },
+            [b'd', b'e', b'l', b' ', slot @ b'1'..=b'6'] => {
+                if hello::note_write(*slot, &[]) { hello::print(b"erased"); }
+                else { hello::print(b"erase failed"); }
+            }
+            [slot @ b'1'..=b'6', b' ', data @ ..] if !data.is_empty() => {
+                if hello::note_write(*slot, data) { hello::print(b"saved"); }
+                else { hello::print(b"save failed"); }
+            }
+            _ => hello::print(b"use 1, 1 text, del 1"),
+        }
+    }
+    hello::exit(0)
+}
+
+#[cfg(feature = "send")]
+#[unsafe(no_mangle)]
+pub extern "C" fn _start() -> ! {
+    hello::print(b"Message (1-63 bytes)");
+    if let Some(line) = hello::read(&mut [0; 64]) {
+        if hello::send(line) { hello::print(b"queued"); }
+        else { hello::print(b"full or invalid"); }
+    }
+    hello::exit(0)
+}
+
+#[cfg(feature = "recv")]
+#[unsafe(no_mangle)]
+pub extern "C" fn _start() -> ! {
+    let mut buf = [0; 64];
+    match hello::receive(&mut buf) {
+        Some([sender, body @ ..]) => {
+            hello::print(b"From thread");
+            hello::print(hello::math::decimal(*sender as i64, &mut [0; 20]));
+            hello::print(body);
+        }
+        _ => hello::print(b"mailbox empty"),
+    }
+    hello::exit(0)
+}
+
+#[cfg(feature = "review")]
+#[unsafe(no_mangle)]
+pub extern "C" fn _start() -> ! {
+    let mut buf = [0; 512];
+    if let Some(records) = hello::audit(&mut buf) {
+        let mut shown = 0;
+        for rec in records.chunks_exact(16).rev() {
+            let reason: &[u8] = match rec[8] {
+                3 => b"denied syscall",
+                4 => b"thread killed",
+                8 => b"failed login",
+                10 => b"invalid buffer",
+                _ => continue,
+            };
+            let mut line = [b' '; 21];
+            line[0] = b't';
+            let mut digits = [0; 20];
+            let id = hello::math::decimal(rec[9] as i64, &mut digits);
+            line[1..1 + id.len()].copy_from_slice(id);
+            line[5..5 + reason.len()].copy_from_slice(reason);
+            hello::print(&line);
+            shown += 1;
+            if shown == 4 { break; }
+        }
+        if shown == 0 { hello::print(b"No recent alerts"); }
+    } else { hello::print(b"audit unavailable"); }
+    hello::exit(0)
+}

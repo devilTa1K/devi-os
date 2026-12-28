@@ -23,62 +23,33 @@ A learning and portfolio project, not production-grade.
 
 ## In progress
 
-
-- [ ] Later (needs a program loader): a ring-3 explainer written in Rust
+- [x] Ring-3 Rust review tool for recent denied calls, kills, authentication failures and bad pointers
 
 ## Next
 
-- [ ] Later: remove or protect the tamper and repair demo commands
+- [x] Require operator login for tamper, repair, forge and halt demos
 
 ## Known limits
 - The memory of a finished program is reclaimed by the reaper. The kernel heap never shrinks (kernel stacks are pooled), and the thread table keeps one small entry per thread ever started
 - Ring-0 code can rewrite the log and its hash chain in RAM. verify-audit.ps1 catches that only for history the host already received; an attacker can also stop sending, and the serial stream is unsigned
 - The log is a 64-entry RAM ring and is lost on reboot
-- The shell runs in ring 0. grant needs a passphrase, but tamper and repair are still open demo commands
+- The shell runs in ring 0. grant needs a passphrase and diagnostics require operator login
 - SMEP is enabled but has no dedicated test
 - The passphrase hash is built into the kernel image and uses 20,000 SHA-256 rounds, so only a long random passphrase is safe
-
-
-
 
 ## Build note
 - Run .\setup-auth.ps1 once to create src\auth_config.rs (gitignored) before cargo run.
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-## Next phase: run your own text-mode programs (M1)
+## Run your own text-mode programs (M1)
 - [x] M1a: per-process address spaces (own page tables, shared kernel half, W^X from the first mapping)
 - [x] M1b: separately built Rust user programs (flat binary, own crate); run from the shell; SYS_WRITE with validated user pointers
 - [x] M1c: ELF loader (strict validator, segment loader with W^X, per-thread range registry for syscall pointers); rotest and nxtest prove the permissions are enforced
 - [x] M1d: program syscalls (write, exit, read_line) with a kernel-owned keyboard focus; Esc and passphrase mode take priority; every hand-over is audited
-- [ ] M1e: process lifecycle: exit, free memory, run from the shell, ps, kill
-- [ ] M1f: manifest capabilities; the audit log records the SHA-256 of each program started
-- [ ] M1g: a small user library and sample programs (echo, calc, notes)
-
-
-
-
+- [ ] M1e: process lifecycle: exit, free memory, run from the shell, ps, kill (implemented, pending QEMU verification)
+- [ ] M1f: manifest capabilities; the audit log records the SHA-256 of each program started (implemented, pending QEMU verification)
+- [x] M1g: a small user library and sample programs (echo, calc, notes)
 
 - Build note: run .\build-user.ps1 before cargo run (it creates the program binaries the kernel embeds).
-
-
-
-
-
-
-
-
 
 ## M1e: give memory back
 - [x] M1e-1: frame free list with scrubbing, refusal of bad and double frees, boot self-test, mem command
@@ -86,6 +57,18 @@ A learning and portfolio project, not production-grade.
 - [x] M1e-3: reaper thread, kernel-stack pool, admission control instead of the run cap, thread table of 250, console kill, REAP audit event; leak test returns frames and heap exactly
 - [x] M1e-4: automatic leaktest with a pass or fail verdict, loader failure path tested at every boot, reap completion flag; m1e-verified
 
+## Development branch milestones
 
+| Area | Implemented scope | Remaining work |
+|---|---|---|
+| Storage | IDE PIO driver for a dedicated QEMU disk, signature check, two alternating SHA-256 snapshots, readback after flush | General block device queue and storage beyond six files |
+| Files | Six shared text files, read/write/clear from the shell or notes app | Directories, variable lengths and per-user access rules |
+| Shell | Program launcher, paginated process list, scrolling program output, session and diagnostic commands | History, completion and pipes |
+| IPC | Eight-entry FIFO with separate send and receive capabilities and kernel-supplied sender ID | Private channels, blocking receives and access control per channel |
+| Network | In-memory IPv4/UDP loopback echo, checksums and default-deny policy | NIC driver, external networking, routing and TCP |
+| Identities | Guest, operator and optional analyst credential, audited login and logout | General user database, process identity and separate home directories |
+| Desktop | QEMU Standard VGA framebuffer, PS/2 pointer, stacking compositor, dock, six built-in windows, keyboard fallback | Isolated GUI clients, alternate resolutions, USB HID and accessibility |
+| Monitoring | Offline rules and optional host-trained transition model, terminal and Tk views | Validation against labeled captures and long-running streaming analysis |
+| Distribution | Local BIOS ISO builder and a disposable QEMU smoke test | Release signing, UEFI and physical hardware support |
 
-
+See [TESTING.md](TESTING.md) for the Windows runbook. A checked implementation item is not a production security guarantee.

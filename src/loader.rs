@@ -37,7 +37,7 @@ pub fn show_lost() {
 }
 
 /// Validate `image`, then load and start it.
-pub fn load(image: &[u8], caps: u32) -> Result<(), LoadError> {
+pub fn load(image: &[u8], caps: u32, id: u8) -> Result<(), LoadError> {
     let plan = elf::parse(image).map_err(LoadError::Invalid)?;
 
     // Count first, so a validated program can only fail before anything is
@@ -57,7 +57,7 @@ pub fn load(image: &[u8], caps: u32) -> Result<(), LoadError> {
         Some(p) => p,
         None => return Err(LoadError::OutOfFrames),
     };
-    let result = build(image, &plan, caps, &mut used, p4);
+    let result = build(image, &plan, caps, id, &mut used, p4);
     if result.is_err() {
         match crate::memory::destroy_address_space(p4) {
             Ok(_) => {}
@@ -70,7 +70,7 @@ pub fn load(image: &[u8], caps: u32) -> Result<(), LoadError> {
     result
 }
 
-fn build(image: &[u8], plan: &elf::Plan, caps: u32, used: &mut usize, p4: x86_64::structures::paging::PhysFrame) -> Result<(), LoadError> {
+fn build(image: &[u8], plan: &elf::Plan, caps: u32, id: u8, used: &mut usize, p4: x86_64::structures::paging::PhysFrame) -> Result<(), LoadError> {
     // p4 is created by load(), which also tears it down if this function fails.
     *used += 1;
 
@@ -115,7 +115,8 @@ fn build(image: &[u8], plan: &elf::Plan, caps: u32, used: &mut usize, p4: x86_64
     }
 
     let cr3 = p4.start_address().as_u64();
-    if crate::scheduler::spawn_prepared(cr3, plan.entry, STACK_TOP, caps, &ranges[..nr]) {
+    let digest = crate::audit::image_digest(image);
+    if crate::scheduler::spawn_prepared(cr3, plan.entry, STACK_TOP, caps, &ranges[..nr], id, digest) {
         Ok(())
     } else {
         Err(LoadError::Map)
@@ -154,7 +155,7 @@ pub fn selftest() {
     let lost_before = LOST.load(Ordering::Relaxed);
 
     FAIL_AFTER.store(2, Ordering::Relaxed);
-    let result = load(p.image, p.caps);
+    let result = load(p.image, p.caps, u8::MAX);
     FAIL_AFTER.store(usize::MAX, Ordering::Relaxed);
 
     let after = crate::memory::frames_free();

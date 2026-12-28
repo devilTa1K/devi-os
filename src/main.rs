@@ -9,7 +9,6 @@ use alloc::vec::Vec;
 use bootloader::bootinfo::MemoryRegionType;
 use bootloader::{entry_point, BootInfo};
 use core::panic::PanicInfo;
-use core::sync::atomic::{AtomicUsize, Ordering};
 use x86_64::structures::paging::{OffsetPageTable, Translate};
 use x86_64::VirtAddr;
 
@@ -26,10 +25,32 @@ mod apps;
 mod audit;
 mod auth;
 mod auth_config;
+#[cfg(has_analyst)]
+mod analyst_config;
 mod serial;
 mod programs;
 mod fs;
+mod services;
+#[cfg(feature = "notes-disk")]
+mod disk;
+#[cfg(feature = "notes-disk")]
+mod volume;
+mod tree;
+mod files;
+mod rtl;
+mod wan;
 mod shell;
+mod desktop;
+mod video;
+mod font;
+mod canvas;
+mod gui;
+mod windows;
+mod pointer;
+mod mouse;
+#[path = "../user/hello/src/math.rs"]
+mod math;
+mod net;
 mod task;
 
 const VGA: *mut u8 = 0xb8000 as *mut u8;
@@ -43,14 +64,17 @@ const GRAY: u8 = 0x07;
 
 const INPUT_ROW: usize = 22;
 const INPUT_COL: usize = 4;
-const INPUT_MAX: usize = 70;
 
-static CURSOR: AtomicUsize = AtomicUsize::new(0);
 
 fn put_char(row: usize, col: usize, ch: u8, color: u8) {
     if row >= ROWS || col >= COLS {
         return;
     }
+    if video::active() {
+        video::put(row * COLS + col, ch, color);
+        return;
+    }
+    if desktop::redirect(row * COLS + col, ch, color) { return; }
     let offset = (row * COLS + col) * 2;
     // SAFETY: the bounds check above keeps offset inside the 80x25 VGA
     // text buffer at 0xb8000, which the bootloader leaves mapped.
@@ -134,34 +158,6 @@ fn draw_logo() {
     put_str(12, 35, b"Devil", RED);
     put_str(12, 40, b"Talk", WHITE);
     put_str(13, 32, b"SECURE BY DESIGN", GRAY);
-}
-
-/// Called by the keyboard task for every decoded character.
-/// Untrusted input: accept only printable ASCII and cap the line length.
-fn typed_char(c: char) {
-    let pos = CURSOR.load(Ordering::Relaxed);
-    match c {
-        '\n' => {
-            crate::audit::handle_enter(pos);
-            for i in 0..INPUT_MAX {
-                put_char(INPUT_ROW, INPUT_COL + i, b' ', WHITE);
-            }
-            CURSOR.store(0, Ordering::Relaxed);
-        }
-        '\u{8}' => {
-            if pos > 0 {
-                put_char(INPUT_ROW, INPUT_COL + pos - 1, b' ', WHITE);
-                CURSOR.store(pos - 1, Ordering::Relaxed);
-            }
-        }
-        c if c.is_ascii() && !c.is_ascii_control() => {
-            if pos < INPUT_MAX {
-                put_char(INPUT_ROW, INPUT_COL + pos, c as u8, WHITE);
-                CURSOR.store(pos + 1, Ordering::Relaxed);
-            }
-        }
-        _ => {}
-    }
 }
 
 fn show_translation(row: usize, label: &[u8], addr: VirtAddr, mapper: &OffsetPageTable) {
@@ -277,7 +273,11 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
         }
     }
     fs::init();
+    #[cfg(feature = "notes-disk")]
+    { services::mount(); files::mount(); }
 
+    video::prepare(&mut mapper, &mut frame_allocator, nx);
+    let _ = rtl::prepare(phys_offset, &mut frame_allocator);
     memory::install(mapper, frame_allocator);
     memory::record_kernel_p4();
     memory::frame_selftest();
@@ -324,6 +324,7 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
     unsafe {
         interrupts::PICS.lock().initialize();
     }
+    mouse::init();
     x86_64::instructions::interrupts::enable();
 
     let mut executor = task::executor::Executor::new();
@@ -331,11 +332,13 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
     shell::init();
     input::init();
     executor.spawn(task::Task::new(task::keyboard::print_keypresses()));
+    executor.spawn(task::Task::new(mouse::run()));
     executor.run()
 }
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
+    desktop::close();
     loop {}
 }
 

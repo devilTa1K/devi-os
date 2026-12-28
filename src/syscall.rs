@@ -8,6 +8,9 @@ pub const CAP_FILES: u32 = 1 << 2;
 pub const CAP_SECRET: u32 = 1 << 3;
 pub const CAP_AUDIT: u32 = 1 << 4;
 pub const CAP_INPUT: u32 = 1 << 5;
+pub const CAP_NOTES: u32 = 1 << 6;
+pub const CAP_SEND: u32 = 1 << 7;
+pub const CAP_RECEIVE: u32 = 1 << 8;
 pub const CAP_ALL: u32 = u32::MAX;
 
 // Syscall numbers (in rax). The argument goes in rdi.
@@ -20,8 +23,11 @@ pub const SYS_WRITE: u64 = 6;
 pub const SYS_EXIT: u64 = 7;
 pub const SYS_READ_LINE: u64 = 8;
 
-/// Every call a thread may make by default: one bit per call number (1..4).
-pub const FILTER_ALL: u32 = 0b1_1111_1110;
+pub const SYS_NOTE_READ: u64 = 9;
+pub const SYS_NOTE_WRITE: u64 = 10;
+pub const SYS_SEND: u64 = 11;
+pub const SYS_RECEIVE: u64 = 12;
+pub const FILTER_ALL: u32 = (1 << 13) - 2;
 
 // Results (returned in rax).
 pub const OK: u64 = 0;
@@ -119,6 +125,9 @@ extern "C" fn syscall_handler(num: u64, arg: u64, arg2: u64) -> u64 {
         SYS_LOG_READ => (CAP_AUDIT, b"AUDITLOG"),
         SYS_WRITE => (CAP_PRINT, b"WRITE   "),
         SYS_READ_LINE => (CAP_INPUT, b"INPUT   "),
+        SYS_NOTE_READ | SYS_NOTE_WRITE => (CAP_NOTES, b"NOTES   "),
+        SYS_SEND => (CAP_SEND, b"SEND    "),
+        SYS_RECEIVE => (CAP_RECEIVE, b"RECEIVE "),
         _ => return UNKNOWN,
     };
 
@@ -143,6 +152,9 @@ extern "C" fn syscall_handler(num: u64, arg: u64, arg2: u64) -> u64 {
         return crate::fs::read(crate::scheduler::current_id(), arg);
     }
 
+    if matches!(num, SYS_NOTE_READ | SYS_NOTE_WRITE | SYS_SEND | SYS_RECEIVE) {
+        return packet_call(num, arg, arg2);
+    }
     if num == SYS_READ_LINE {
         return read_line_call(arg, arg2);
     }
@@ -367,3 +379,46 @@ fn read_line_call(ptr: u64, cap: u64) -> u64 {
 
 
 
+
+/// Accept one bounded packet. Note reads take the slot in byte zero and
+/// replace the buffer. Receive returns a kernel-supplied sender byte.
+fn packet_call(num: u64, ptr: u64, len: u64) -> u64 {
+    let output = matches!(num, SYS_NOTE_READ | SYS_RECEIVE);
+    if len == 0 || len > 64 || (output && len != 64)
+        || !crate::scheduler::user_range_ok(ptr, len, output) {
+        return reject(ptr);
+    }
+    let mut buf = [0u8; 64];
+    let n = len as usize;
+    if num != SYS_RECEIVE {
+        let size = if output { 1 } else { n };
+        crate::memory::with_user_access(|| {
+            // SAFETY: one validated caller range, no wait or context switch.
+            unsafe { core::ptr::copy_nonoverlapping(ptr as *const u8, buf.as_mut_ptr(), size); }
+        });
+    }
+    let tid = crate::scheduler::current_id() as u8;
+    let result = match num {
+        SYS_NOTE_READ => crate::services::read(&mut buf),
+        SYS_NOTE_WRITE => crate::services::write(&buf[..n]),
+        SYS_SEND => crate::services::send(tid, &buf[..n]),
+        SYS_RECEIVE => crate::services::receive(&mut buf),
+        _ => None,
+    };
+    let Some(count) = result else {
+        if num == SYS_NOTE_WRITE {
+            crate::shell::program_out(tid as usize, crate::services::status());
+        }
+        return BUSY;
+    };
+    if output && count > 0 {
+        if count > n { return reject(ptr); }
+        crate::memory::with_user_access(|| {
+            // SAFETY: a validated writable range of at least count bytes.
+            unsafe { core::ptr::copy_nonoverlapping(buf.as_ptr(), ptr as *mut u8, count); }
+        });
+    }
+    // Record the operation, never the note or message text.
+    crate::audit::record(crate::audit::SERVICE, tid, num);
+    count as u64
+}

@@ -16,7 +16,7 @@ $readobj = Join-Path $bin "llvm-readobj.exe"
 if (-not (Test-Path $objcopy)) {
     Write-Host "llvm-objcopy.exe not found in $bin"
     Write-Host "Try: rustup component add llvm-tools-preview"
-    return
+    throw "LLVM tools required"
 }
 
 function Build-One($name, $features, $ldName, $makeBin) {
@@ -40,6 +40,7 @@ function Build-One($name, $features, $ldName, $makeBin) {
     if ($makeBin) {
         $out = Join-Path $crate "$name.bin"
         & $objcopy -O binary $elf $out
+        if ($LASTEXITCODE -ne 0) { return $false }
         $len = (Get-Item $out).Length
         Write-Host "$name.bin: $len bytes (limit 4096)"
         if ($len -eq 0 -or $len -gt 4096) {
@@ -63,10 +64,15 @@ $ok6 = Build-One "nxtest" "nxtest" "link-elf.ld" $false
 $ok7 = Build-One "exittest" "exittest" "link-elf.ld" $false
 $ok8 = Build-One "echo" "echo" "link-elf.ld" $false
 $ok9 = Build-One "snoop" "snoop" "link-elf.ld" $false
-if ($ok1 -eq $true -and $ok2 -eq $true -and $ok3 -eq $true -and $ok4 -eq $true -and $ok5 -eq $true -and $ok6 -eq $true -and $ok7 -eq $true -and $ok8 -eq $true -and $ok9 -eq $true) {
-    Write-Host "All nine programs built."
+$ok10 = Build-One "calc" "calc" "link-elf.ld" $false
+$ok11 = Build-One "notes" "notes" "link-elf.ld" $false
+$ok12 = Build-One "send" "send" "link-elf.ld" $false
+$ok13 = Build-One "recv" "recv" "link-elf.ld" $false
+$ok14 = Build-One "review" "review" "link-elf.ld" $false
+if ($ok1 -eq $true -and $ok2 -eq $true -and $ok3 -eq $true -and $ok4 -eq $true -and $ok5 -eq $true -and $ok6 -eq $true -and $ok7 -eq $true -and $ok8 -eq $true -and $ok9 -eq $true -and $ok10 -eq $true -and $ok11 -eq $true -and $ok12 -eq $true -and $ok13 -eq $true -and $ok14 -eq $true) {
+    Write-Host "All fourteen programs built."
 } else {
-    Write-Host "At least one program failed. Send me the output above."
+    throw "User build failed. Do not boot stale binaries."
 }
 
 

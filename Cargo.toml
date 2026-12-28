@@ -15,10 +15,18 @@ crossbeam-queue = { version = "0.3", default-features = false, features = ["allo
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 sha2 = { version = "0.10", default-features = false, features = ["force-soft"] }
 
+smoltcp = { version = "=0.12.0", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "socket-tcp", "socket-udp", "socket-dns"] }
+
+[profile.dev.package.smoltcp]
+opt-level = 2
+
 [profile.dev.package.sha2]
 opt-level = 3
 
 [package.metadata.bootimage]
-run-args = ["-cpu", "max", "-serial", "file:serial.log", "-no-reboot", "-d", "cpu_reset", "-D", "qemu.log"]
+run-args = ["-nic", "none", "-vga", "std", "-cpu", "max", "-serial", "file:serial.log", "-no-reboot", "-d", "cpu_reset", "-D", "qemu.log"]
 
 
+[features]
+default = []
+notes-disk = []

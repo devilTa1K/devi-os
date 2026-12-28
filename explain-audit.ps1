@@ -15,7 +15,7 @@ function Who($t) {
     return "Thread $k"
 }
 function CallName($n) {
-    switch ([int]$n) { 1 { "PRINT" } 2 { "NETWORK" } 3 { "FILES" } 5 { "AUDIT_READ" } 8 { "INPUT" } default { "unknown call $n" } }
+    switch ([int]$n) { 1 { "PRINT" } 2 { "NETWORK" } 3 { "FILES" } 5 { "AUDIT_READ" } 8 { "INPUT" } 9 { "NOTE_READ" } 10 { "NOTE_WRITE" } 11 { "SEND" } 12 { "RECEIVE" } default { "unknown call $n" } }
 }
 function CapList($bits) {
     $b = [int64]$bits
@@ -26,6 +26,9 @@ function CapList($bits) {
     if ($b -band 8) { $l += "SECRET" }
     if ($b -band 16) { $l += "AUDIT_READ" }
     if ($b -band 32) { $l += "INPUT" }
+    if ($b -band 64) { $l += "NOTES" }
+    if ($b -band 128) { $l += "SEND" }
+    if ($b -band 256) { $l += "RECEIVE" }
     if ($l.Count -eq 0) { return "no capabilities" }
     return ($l -join ", ")
 }
@@ -115,6 +118,20 @@ function Sentence($e) {
         9 { return "$who read the secret file." }
         11 { return "$who ended itself normally (exit code $($e.Arg))." }
         12 { return FocusSentence $e }
+        21 { return "External network event $($e.Arg) (0 off, 1 on, 2 UDP, 3 HTTP, 4 DNS, 5 failure)." }
+        20 { return "Shared files committed generation $($e.Arg)." }
+        19 {
+            switch ([int]$e.Arg) {
+                0 { return "Console logged out." }
+                1 { return "Operator logged in." }
+                2 { return "Console session expired." }
+                3 { return "Console command refused for this role." }
+                4 { return "Operator allowed UDP loopback echo." }
+                5 { return "Operator denied UDP loopback echo." }
+                6 { return "Analyst logged in." }
+            }
+        }
+        18 { return "$who completed $(CallName $e.Arg)." }
         13 { return "$who was cleaned up: $($e.Arg) memory frames and its kernel stack were returned for reuse." }
         10 { return "$who passed a pointer the kernel refused (it pointed outside the thread's own buffer). Nothing was written. Pointer: $(PtrText $e.Arg)." }
         default { return "Unknown event type $($e.Kind)." }
@@ -169,12 +186,39 @@ if ($missing.Count -gt 0) {
     ""
 }
 
+# An image measurement is valid only immediately after its own START.
 "== Timeline =="
+$nextPart = 0
 foreach ($e in $entries) {
     $secs = [math]::Round($e.Tick / 18.2)
+    if ($e.Kind -ge 14 -and $e.Kind -le 17) {
+        if ($nextPart -ne $e.Kind -or $e.Thread -ne $imageThread -or $e.Seq -ne $imageSeq) {
+            "WARNING: incomplete image measurement at #$($e.Seq)"
+            $nextPart = 0
+            continue
+        }
+        $digest += $e.Arg.ToString("x16")
+        $imageSeq++
+        $nextPart++
+        if ($e.Kind -eq 17) {
+            "  Thread $imageThread image SHA-256: $digest"
+            $nextPart = 0
+        }
+        continue
+    }
+    if ($nextPart -gt 14) { "WARNING: interrupted image measurement for thread $imageThread" }
+    $nextPart = 0
+    if ($e.Kind -eq 2) {
+        $nextPart = 14
+        $imageSeq = $e.Seq + 1
+        $imageThread = $e.Thread
+        $digest = ""
+    }
     $line2 = Sentence $e
     "#{0:000} [{1,4}s] {2}" -f $e.Seq, $secs, $line2
 }
+
+if ($nextPart -gt 14) { "WARNING: truncated image measurement for thread $imageThread" }
 
 $kills = @($entries | Where-Object { $_.Kind -eq 4 })
 $denials = @($entries | Where-Object { $_.Kind -eq 3 })

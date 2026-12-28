@@ -7,3 +7,9 @@ qemu.log
 user/hello/target/
 user/hello/*.elf
 user/hello/*.bin
+
+__pycache__/
+*.pyc
+deviltalk-notes.img
+deviltalk-files.img
+src/analyst_config.rs

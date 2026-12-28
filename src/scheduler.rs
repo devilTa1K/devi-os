@@ -29,6 +29,8 @@ struct Thread {
     kstack_top: u64,
     /// Killed after a fault. The scheduler never runs a dead thread again.
     dead: bool,
+    /// Index in PROGRAMS, or u8::MAX for kernel and built-in demo threads.
+    program: u8,
     _stack: Box<[u8]>,
 }
 
@@ -75,7 +77,7 @@ pub fn init() {
                 caps: crate::syscall::CAP_ALL,
                 filter: crate::syscall::FILTER_ALL, cr3: 0,
                 kstack_top: 0,
-                dead: false,
+                program: u8::MAX, dead: false,
                 _stack: Vec::new().into_boxed_slice(),
             }],
             current: 0,
@@ -109,7 +111,7 @@ pub fn spawn(entry: extern "C" fn() -> !, caps: u32) {
 
     interrupts::without_interrupts(|| {
         if let Some(s) = SCHEDULER.lock().as_mut() {
-            s.threads.push(Thread { rsp: regs, caps, filter: crate::syscall::FILTER_ALL, cr3: 0, kstack_top: 0, dead: false, _stack: stack });
+            s.threads.push(Thread { rsp: regs, caps, filter: crate::syscall::FILTER_ALL, cr3: 0, kstack_top: 0, program: u8::MAX, dead: false, _stack: stack });
         }
     });
 }
@@ -174,7 +176,7 @@ pub fn spawn_user(start: usize, end: usize, caps: u32) -> bool {
 
     interrupts::without_interrupts(|| {
         if let Some(s) = SCHEDULER.lock().as_mut() {
-            s.threads.push(Thread { rsp: regs, caps, filter: crate::syscall::FILTER_ALL, cr3: 0, kstack_top: top, dead: false, _stack: kstack });
+            s.threads.push(Thread { rsp: regs, caps, filter: crate::syscall::FILTER_ALL, cr3: 0, kstack_top: top, program: u8::MAX, dead: false, _stack: kstack });
             crate::audit::record(crate::audit::START, (s.threads.len() - 1) as u8, caps as u64);
             USER_BASES[s.threads.len() - 1].store(base, Ordering::Relaxed);
         }
@@ -219,6 +221,8 @@ pub fn kill_current() -> Option<usize> {
     let id = s.current;
     s.threads[id].dead = true;
     s.threads[id].caps = 0;
+    drop(guard);
+    crate::input::release(id);
     Some(id)
 }
 
@@ -314,6 +318,13 @@ pub fn spawn_isolated(start: usize, end: usize, caps: u32) -> bool {
 /// its stack in the next page. Two programs may use the same `base`: they
 /// live in different page-table trees and cannot see each other.
 pub fn spawn_isolated_at(start: usize, end: usize, caps: u32, base: u64) -> bool {
+    spawn_flat(start, end, caps, base, None)
+}
+
+pub fn spawn_flat(
+    start: usize, end: usize, caps: u32, base: u64,
+    image: Option<(u8, [u8; 32])>,
+) -> bool {
     let len = end.wrapping_sub(start);
     if len == 0 || len > USER_MAX_CODE {
         return false;
@@ -327,10 +338,18 @@ pub fn spawn_isolated_at(start: usize, end: usize, caps: u32, base: u64) -> bool
     // Code page: readable and executable, never writable (W^X from the start).
     let code_frame = match memory::map_user_in(p4, base, false, true) {
         Some(f) => f,
-        None => return false,
+        None => {
+            if memory::destroy_address_space(p4).is_err() {
+                REAP_FAILED.fetch_add(1, Ordering::Relaxed);
+            }
+            return false;
+        }
     };
     // Stack page: writable, never executable.
     if memory::map_user_in(p4, base + 0x1000, true, false).is_none() {
+        if memory::destroy_address_space(p4).is_err() {
+            REAP_FAILED.fetch_add(1, Ordering::Relaxed);
+        }
         return false;
     }
 
@@ -368,11 +387,16 @@ pub fn spawn_isolated_at(start: usize, end: usize, caps: u32, base: u64) -> bool
                 filter: crate::syscall::FILTER_ALL,
                 cr3: p4.start_address().as_u64(),
                 kstack_top: top,
+                program: image.as_ref().map_or(u8::MAX, |m| m.0),
                 dead: false,
                 _stack: kstack,
             });
             let idx = s.threads.len() - 1;
-            crate::audit::record(crate::audit::START, idx as u8, caps as u64);
+            if let Some((_, digest)) = image {
+                crate::audit::record_launch(idx as u8, caps, &digest);
+            } else {
+                crate::audit::record(crate::audit::START, idx as u8, u64::from(caps));
+            }
             register_range(idx, 0, base, base + 0x1000, false);
             register_range(idx, 1, base + 0x1000, base + 0x2000, true);
             if let Some(slot) = USER_BASES.get(idx) {
@@ -468,6 +492,8 @@ pub fn spawn_prepared(
     user_sp: u64,
     caps: u32,
     ranges: &[(u64, u64, bool)],
+    program: u8,
+    digest: [u8; 32],
 ) -> bool {
     let (kstack, top) = new_guarded_stack();
     let frame = top - 40;
@@ -495,12 +521,13 @@ pub fn spawn_prepared(
                 caps,
                 filter: crate::syscall::FILTER_ALL,
                 cr3,
+                program,
                 kstack_top: top,
                 dead: false,
                 _stack: kstack,
             });
             let idx = s.threads.len() - 1;
-            crate::audit::record(crate::audit::START, idx as u8, caps as u64);
+            crate::audit::record_launch(idx as u8, caps, &digest);
             for (k, r) in ranges.iter().enumerate() {
                 register_range(idx, k, r.0, r.1, r.2);
             }
@@ -691,6 +718,22 @@ pub fn admission() -> Result<(), &'static [u8]> {
         return Err(b"out of frames");
     }
     Ok(())
+}
+
+/// Snapshot up to three rows and one lookahead for the four-line shell.
+pub fn process_page(first: usize) -> [Option<(usize, u8, u32)>; 4] {
+    interrupts::without_interrupts(|| {
+        let mut page = [None; 4];
+        let guard = SCHEDULER.lock();
+        if let Some(s) = guard.as_ref() {
+            let live = s.threads.iter().enumerate().skip(first)
+                .filter(|(_, t)| !t.dead && t.cr3 != 0);
+            for (row, (id, t)) in page.iter_mut().zip(live) {
+                *row = Some((id, t.program, t.caps));
+            }
+        }
+        page
+    })
 }
 
 /// Console only: end another user thread. Refuses thread 0, kernel threads,

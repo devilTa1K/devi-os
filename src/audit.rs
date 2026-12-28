@@ -19,6 +19,30 @@ pub const BADPTR: u8 = 10;
 pub const EXIT: u8 = 11;
 pub const FOCUS: u8 = 12;
 pub const REAP: u8 = 13;
+pub const LINK: u8 = 21;
+pub const VOLUME: u8 = 20;
+pub const SESSION: u8 = 19;
+pub const SERVICE: u8 = 18;
+const IMAGE_FIRST: u8 = 14;
+const IMAGE_LAST: u8 = 17;
+
+/// Hash the whole embedded file before taking the scheduler lock.
+pub fn image_digest(image: &[u8]) -> [u8; 32] {
+    Sha256::digest(image).into()
+}
+
+/// Called before the new thread can run. Retain the DT1 wire format and
+/// START capability field. Four consecutive u64 arguments carry all 256 bits.
+pub fn record_launch(tid: u8, caps: u32, digest: &[u8; 32]) {
+    interrupts::without_interrupts(|| {
+        record(START, tid, caps as u64);
+        for (i, bytes) in digest.chunks_exact(8).enumerate() {
+            let mut word = [0u8; 8];
+            word.copy_from_slice(bytes);
+            record(IMAGE_FIRST + i as u8, tid, u64::from_be_bytes(word));
+        }
+    });
+}
 
 /// The log keeps the newest CAP entries (a ring). The hash chain still
 /// links every entry to the one before it.
@@ -152,13 +176,25 @@ fn kind_name(k: u8) -> &'static [u8; 5] {
         BADPTR => b"BADPT",
         EXIT => b"EXIT ",
         FOCUS => b"FOCUS",
+        LINK => b"NET  ",
+        VOLUME => b"FILES",
+        SESSION => b"LOGIN",
+        SERVICE => b"APP  ",
         REAP => b"REAP ",
+        IMAGE_FIRST..=IMAGE_LAST => b"IMAGE",
         _ => b"???? ",
     }
 }
 
 fn arg_name(kind: u8, arg: u64) -> &'static [u8; 8] {
     match (kind, arg) {
+        (LINK, 0) => b"OFF     ",
+        (LINK, 1) => b"ON      ",
+        (LINK, 2) => b"UDP     ",
+        (LINK, 3) => b"HTTP    ",
+        (LINK, 4) => b"DNS     ",
+        (LINK, _) => b"FAILED  ",
+        (VOLUME, _) => b"COMMIT  ",
         (DENY, 1) => b"PRINT   ",
         (DENY, 2) => b"NETWORK ",
         (DENY, 3) => b"FILES   ",
@@ -182,6 +218,18 @@ fn arg_name(kind: u8, arg: u64) -> &'static [u8; 8] {
         (FOCUS, 4) => b"ESC-FG  ",
         (FOCUS, 5) => b"PASS-ON ",
         (FOCUS, 6) => b"PASS-OFF",
+        (IMAGE_FIRST..=IMAGE_LAST, _) => b"SHA-256 ",
+        (SESSION, 0) => b"LOGOUT  ",
+        (SESSION, 1) => b"OPERATOR",
+        (SESSION, 2) => b"EXPIRED ",
+        (SESSION, 4) => b"ALLOW   ",
+        (SESSION, 5) => b"DENY    ",
+        (SESSION, 6) => b"ANALYST ",
+        (SESSION, 3) => b"REFUSED ",
+        (SERVICE, 9) => b"NOTEREAD",
+        (SERVICE, 10) => b"NOTESAVE",
+        (SERVICE, 11) => b"SEND    ",
+        (SERVICE, 12) => b"RECEIVE ",
         (REAP, _) => b"FREED   ",
         (START, _) => b"RING 3  ",
         (BOOT, _) => b"        ",
@@ -199,7 +247,7 @@ fn put_seq(row: usize, col: usize, seq: u64, color: u8) {
     put_char(row, col + 3, b'0' + (s % 10) as u8, color);
 }
 
-fn draw_entry(row: usize, e: &Entry) {
+fn entry_line(e: &Entry) -> [u8; 22] {
     let mut buf = [b' '; 22];
     let s = e.seq % 1000;
     buf[0] = b'#';
@@ -207,9 +255,16 @@ fn draw_entry(row: usize, e: &Entry) {
     buf[2] = b'0' + (s / 10 % 10) as u8;
     buf[3] = b'0' + (s % 10) as u8;
     buf[5..10].copy_from_slice(kind_name(e.kind));
-    buf[11] = b't';
-    buf[12] = b'0' + e.thread % 10;
+    buf[10] = b't';
+    buf[11] = b'0' + e.thread / 100;
+    buf[12] = b'0' + (e.thread / 10) % 10;
+    buf[13] = b'0' + e.thread % 10;
     buf[14..22].copy_from_slice(arg_name(e.kind, e.arg));
+    buf
+}
+
+fn draw_entry(row: usize, e: &Entry) {
+    let buf = entry_line(e);
     let color = if e.kind == DENY || e.kind == KILL || e.kind == AUTH_FAIL || e.kind == BADPTR { RED } else { GRAY };
     put_str(row, 2, &buf, color);
 }
@@ -249,7 +304,7 @@ pub fn draw_panel() {
 }
 
 pub fn init() {
-    put_str(2, 2, b"Commands: type tamper (forge a log entry) or repair, then Enter", GRAY);
+    put_str(2, 2, b"DevilTalk audit monitor", GRAY);
     record(BOOT, 0, 0);
     draw_panel();
 }
@@ -265,29 +320,6 @@ pub extern "C" fn monitor() -> ! {
         if n % 3_000_000 == 0 {
             draw_panel();
         }
-    }
-}
-
-fn read_cell(row: usize, col: usize) -> u8 {
-    let offset = (row * crate::COLS + col) * 2;
-    // SAFETY: callers pass cells inside the 80x25 text buffer (the input
-    // line), which is mapped; we only read it.
-    unsafe { crate::VGA.add(offset).read_volatile() }
-}
-
-/// Called when Enter is pressed. `len` is how many characters were typed.
-pub fn handle_enter(len: usize) {
-    if len == 0 || len > 16 {
-        return;
-    }
-    let mut buf = [0u8; 16];
-    for i in 0..len {
-        buf[i] = read_cell(crate::INPUT_ROW, crate::INPUT_COL + i);
-    }
-    match &buf[..len] {
-        b"tamper" => tamper(),
-        b"repair" => repair(),
-        _ => {}
     }
 }
 
@@ -330,16 +362,7 @@ pub fn newest_line(n: usize) -> Option<([u8; 22], bool)> {
         }
         let seq = log.count - 1 - n as u64;
         let e = &log.entries[(seq % CAP as u64) as usize];
-        let mut buf = [b' '; 22];
-        let s = e.seq % 1000;
-        buf[0] = b'#';
-        buf[1] = b'0' + (s / 100 % 10) as u8;
-        buf[2] = b'0' + (s / 10 % 10) as u8;
-        buf[3] = b'0' + (s % 10) as u8;
-        buf[5..10].copy_from_slice(kind_name(e.kind));
-        buf[11] = b't';
-        buf[12] = b'0' + e.thread % 10;
-        buf[14..22].copy_from_slice(arg_name(e.kind, e.arg));
+        let buf = entry_line(e);
         Some((buf, e.kind == DENY || e.kind == KILL || e.kind == AUTH_FAIL || e.kind == BADPTR))
     })
 }
