@@ -33,6 +33,13 @@ jobs:
             & "$env:RUNNER_TEMP/$test.exe"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+      - name: Resolve TCP/IP stack for the locked kernel build
+        run: cargo tree --target x86_64-pc-windows-msvc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resolved-lock
+          path: Cargo.lock
+          retention-days: 1
       - name: Build all user images and kernel
         shell: pwsh
         run: |
