@@ -9,7 +9,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Host tests
@@ -39,7 +39,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Copy-Item src/auth_config.rs src/analyst_config.rs
           cargo build --locked --all-features
-      - name: Boot and exercise disposable QEMU disks
+      - name: Build BIOS disk with temporary CI credentials
         timeout-minutes: 16
         shell: pwsh
         run: |
@@ -47,6 +47,27 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo bootimage --features notes-disk
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          choco install qemu -y --no-progress
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python smoke.py --qemu "C:\Program Files\qemu\qemu-system-x86_64.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-boot
+          path: target/x86_64-deviltalk/debug/bootimage-deviltalk.bin
+          if-no-files-found: error
+          retention-days: 1
+  smoke:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-boot
+          path: target/x86_64-deviltalk/debug
+      - name: Check ISO contents and emulate the Windows-built disk
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86
+          python3 make_iso.py
+          python3 -u smoke.py

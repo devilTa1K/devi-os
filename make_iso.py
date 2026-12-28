@@ -1,11 +1,42 @@
-"""Wrap a DevilTalk BIOS disk in an ISO 9660 El Torito hard-disk boot image."""
+"""Wrap a DevilTalk BIOS disk in an ISO 9660 El Torito image using ISOLINUX and MEMDISK."""
 import argparse
 import hashlib
 from pathlib import Path
 import struct
+import io
+import tarfile
+import urllib.request
 
 BLOCK = 2048
 BOOT_LBA = 24
+RELEASE = "syslinux-6.03.tar.xz"
+URL = "https://www.kernel.org/pub/linux/utils/boot/syslinux/" + RELEASE
+# https://www.kernel.org/pub/linux/utils/boot/syslinux/sha256sums.asc
+SHA = "26d3986d2bea109d5dc0e4f8c4822a459276cf021125e8c9f23c3cca5d8c850e"
+
+
+def syslinux():
+    """Use just the BIOS binaries from the pinned upstream distribution."""
+    archive = Path("target") / RELEASE
+    if archive.is_file():
+        data = archive.read_bytes()
+    else:
+        print("Downloading", URL, flush=True)
+        with urllib.request.urlopen(URL, timeout=60) as response:
+            data = response.read(32 * 1024 * 1024)
+    if hashlib.sha256(data).hexdigest() != SHA:
+        raise ValueError("Syslinux archive checksum mismatch")
+    if not archive.exists():
+        archive.parent.mkdir(exist_ok=True, parents=True)
+        archive.write_bytes(data)
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:xz") as tar:
+        def get(name):
+            member = tar.getmember("syslinux-6.03/bios/" + name)
+            if not member.isfile() or not 0 < member.size < 1024 * 1024:
+                raise ValueError("Bad Syslinux BIOS component")
+            return tar.extractfile(member).read()
+        return get("core/isolinux.bin"), get("com32/elflink/ldlinux/ldlinux.c32"), get("memdisk/memdisk")
+
 
 
 def both(n, size=4):
@@ -19,22 +50,33 @@ def record(name, extent, size, directory=False):
             both(1, 2) + bytes([len(name)]) + name).ljust(length, b"\0")
 
 
-def build(raw):
+def build(raw, tools=None):
     if len(raw) < 1024 or raw[510:512] != b"\x55\xaa":
         raise ValueError("Expected a bootimage BIOS disk with a valid MBR")
-    # Supply CHS geometry for firmware emulating a hard disk. Retain any
-    # existing MBR partitions and never modify the input file.
-    disk = bytearray(raw)
-    if not any(disk[446:510]):
-        cylinder = 16 * 63 * 512
-        count = (len(raw) + cylinder - 1) // cylinder
-        if count > 1024:
-            raise ValueError("Boot image exceeds emulated CHS limit")
-        disk.extend(bytes(count * cylinder - len(raw)))
-        end = count - 1
-        disk[446:462] = bytes([128, 0, 2, 0, 0x83, 15, 63 | ((end >> 2) & 192),
-                               end & 255]) + struct.pack("<II", 1, len(disk)//512 - 1)
-    blocks = BOOT_LBA + (len(disk) + BLOCK - 1) // BLOCK
+    # SeaBIOS hard-disk emulation lacks EDD. Start ISOLINUX in no-emulation
+    # mode and let MEMDISK provide a BIOS disk with 512-byte LBA reads.
+    loader, c32, memdisk = syslinux() if tools is None else tools
+    image = bytearray(loader)
+    if len(image) < 64:
+        raise ValueError("ISOLINUX binary too short")
+    # El Torito boot information table at offset 8, checksum from byte 64.
+    words = image[64:] + bytes((-len(image)) % 4)
+    checksum = sum(n for (n,) in struct.iter_unpack("<I", words)) & 0xffffffff
+    struct.pack_into("<IIII40x", image, 8, 16, BOOT_LBA, len(image), checksum)
+    cylinders = (len(raw) + 516095) // 516096
+    disk = raw.ljust(cylinders * 516096, b"\0")
+    cfg = (f"DEFAULT deviltalk\nPROMPT 0\nTIMEOUT 1\nLABEL deviltalk\n"
+           f"  KERNEL /memdisk\n  INITRD /devil.bin\n"
+           f"  APPEND harddisk c={cylinders} h=16 s=63\n").encode("ascii")
+    files = [(b"ISOLINUX.BIN;1", image), (b"LDLINUX.C32;1", c32),
+             (b"MEMDISK.;1", memdisk), (b"ISOLINUX.CFG;1", cfg),
+             (b"DEVIL.BIN;1", disk)]
+    blocks = BOOT_LBA
+    layout = []
+    for name, content in files:
+        layout.append((name, blocks, content))
+        blocks += (len(content) + BLOCK - 1) // BLOCK
+    blocks += 150  # zero padding for read-ahead by BIOS CD drivers
     iso = bytearray(blocks * BLOCK)
 
     def sector(n):
@@ -62,15 +104,17 @@ def build(raw):
         sector(n)[:10] = (b"\x01\x00" + (21).to_bytes(4, order) +
                           (1).to_bytes(2, order) + bytes(2))
     root = (record(b"\0", 21, BLOCK, True) + record(b"\1", 21, BLOCK, True) +
-            record(b"BOOT.CAT;1", 22, BLOCK) + record(b"DEVIL.BIN;1", BOOT_LBA, len(disk)))
+            record(b"BOOT.CAT;1", 22, BLOCK))
+    for name, lba, content in sorted(layout):
+        root += record(name, lba, len(content))
+        iso[lba * BLOCK:lba * BLOCK + len(content)] = content
     sector(21)[:len(root)] = root
     catalog = sector(22)
     catalog[0] = 1
     catalog[30:32] = b"\x55\xaa"
     checksum = -sum(struct.unpack("<16H", catalog[:32])) & 65535
     catalog[28:30] = struct.pack("<H", checksum)
-    catalog[32:44] = struct.pack("<BBHBBHI", 0x88, 4, 0, disk[450], 0, 1, BOOT_LBA)
-    iso[BOOT_LBA*BLOCK:BOOT_LBA*BLOCK + len(disk)] = disk
+    catalog[32:44] = struct.pack("<BBHBBHI", 0x88, 0, 0, 0, 0, 4, BOOT_LBA)
     return bytes(iso)
 
 
