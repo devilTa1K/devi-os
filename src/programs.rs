@@ -2,6 +2,7 @@
 //! "installing" a program means rebuilding the kernel with its binary.
 //! Build the binaries first with build-user.ps1.
 
+/// Trusted build-time manifest. The image cannot request additional permissions.
 pub struct Program {
     pub name: &'static [u8],
     pub image: &'static [u8],
@@ -62,8 +63,17 @@ pub fn find(name: &[u8]) -> Option<&'static Program> {
 
 /// Start a program in its own address space.
 pub fn run(p: &Program) -> bool {
+    use crate::syscall::{CAP_INPUT, CAP_PRINT};
+    // Only accept entries from the embedded table, with least-privilege grants.
+    let Some(index) = PROGRAMS.iter().position(|entry| core::ptr::eq(entry, p)) else {
+        return false;
+    };
+    if index >= u8::MAX as usize || p.caps & !(CAP_PRINT | CAP_INPUT) != 0 {
+        return false;
+    }
+    let id = index as u8;
     if p.elf {
-        return match crate::loader::load(p.image, p.caps) {
+        return match crate::loader::load(p.image, p.caps, id) {
             Ok(()) => true,
             Err(e) => {
                 crate::shell::note_error(e.name());
@@ -73,7 +83,8 @@ pub fn run(p: &Program) -> bool {
     }
     let start = p.image.as_ptr() as usize;
     let end = start + p.image.len();
-    crate::scheduler::spawn_isolated_at(start, end, p.caps, PROGRAM_BASE)
+    let digest = crate::audit::image_digest(p.image);
+    crate::scheduler::spawn_flat(start, end, p.caps, PROGRAM_BASE, Some((id, digest)))
 }
 
 

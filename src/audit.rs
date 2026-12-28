@@ -19,6 +19,26 @@ pub const BADPTR: u8 = 10;
 pub const EXIT: u8 = 11;
 pub const FOCUS: u8 = 12;
 pub const REAP: u8 = 13;
+const IMAGE_FIRST: u8 = 14;
+const IMAGE_LAST: u8 = 17;
+
+/// Hash the whole embedded file before taking the scheduler lock.
+pub fn image_digest(image: &[u8]) -> [u8; 32] {
+    Sha256::digest(image).into()
+}
+
+/// Called before the new thread can run. Retain the DT1 wire format and
+/// START capability field. Four consecutive u64 arguments carry all 256 bits.
+pub fn record_launch(tid: u8, caps: u32, digest: &[u8; 32]) {
+    interrupts::without_interrupts(|| {
+        record(START, tid, caps as u64);
+        for (i, bytes) in digest.chunks_exact(8).enumerate() {
+            let mut word = [0u8; 8];
+            word.copy_from_slice(bytes);
+            record(IMAGE_FIRST + i as u8, tid, u64::from_be_bytes(word));
+        }
+    });
+}
 
 /// The log keeps the newest CAP entries (a ring). The hash chain still
 /// links every entry to the one before it.
@@ -153,6 +173,7 @@ fn kind_name(k: u8) -> &'static [u8; 5] {
         EXIT => b"EXIT ",
         FOCUS => b"FOCUS",
         REAP => b"REAP ",
+        IMAGE_FIRST..=IMAGE_LAST => b"IMAGE",
         _ => b"???? ",
     }
 }
@@ -182,6 +203,7 @@ fn arg_name(kind: u8, arg: u64) -> &'static [u8; 8] {
         (FOCUS, 4) => b"ESC-FG  ",
         (FOCUS, 5) => b"PASS-ON ",
         (FOCUS, 6) => b"PASS-OFF",
+        (IMAGE_FIRST..=IMAGE_LAST, _) => b"SHA-256 ",
         (REAP, _) => b"FREED   ",
         (START, _) => b"RING 3  ",
         (BOOT, _) => b"        ",
@@ -199,7 +221,7 @@ fn put_seq(row: usize, col: usize, seq: u64, color: u8) {
     put_char(row, col + 3, b'0' + (s % 10) as u8, color);
 }
 
-fn draw_entry(row: usize, e: &Entry) {
+fn entry_line(e: &Entry) -> [u8; 22] {
     let mut buf = [b' '; 22];
     let s = e.seq % 1000;
     buf[0] = b'#';
@@ -207,9 +229,16 @@ fn draw_entry(row: usize, e: &Entry) {
     buf[2] = b'0' + (s / 10 % 10) as u8;
     buf[3] = b'0' + (s % 10) as u8;
     buf[5..10].copy_from_slice(kind_name(e.kind));
-    buf[11] = b't';
-    buf[12] = b'0' + e.thread % 10;
+    buf[10] = b't';
+    buf[11] = b'0' + e.thread / 100;
+    buf[12] = b'0' + (e.thread / 10) % 10;
+    buf[13] = b'0' + e.thread % 10;
     buf[14..22].copy_from_slice(arg_name(e.kind, e.arg));
+    buf
+}
+
+fn draw_entry(row: usize, e: &Entry) {
+    let buf = entry_line(e);
     let color = if e.kind == DENY || e.kind == KILL || e.kind == AUTH_FAIL || e.kind == BADPTR { RED } else { GRAY };
     put_str(row, 2, &buf, color);
 }
@@ -330,16 +359,7 @@ pub fn newest_line(n: usize) -> Option<([u8; 22], bool)> {
         }
         let seq = log.count - 1 - n as u64;
         let e = &log.entries[(seq % CAP as u64) as usize];
-        let mut buf = [b' '; 22];
-        let s = e.seq % 1000;
-        buf[0] = b'#';
-        buf[1] = b'0' + (s / 100 % 10) as u8;
-        buf[2] = b'0' + (s / 10 % 10) as u8;
-        buf[3] = b'0' + (s % 10) as u8;
-        buf[5..10].copy_from_slice(kind_name(e.kind));
-        buf[11] = b't';
-        buf[12] = b'0' + e.thread % 10;
-        buf[14..22].copy_from_slice(arg_name(e.kind, e.arg));
+        let buf = entry_line(e);
         Some((buf, e.kind == DENY || e.kind == KILL || e.kind == AUTH_FAIL || e.kind == BADPTR))
     })
 }

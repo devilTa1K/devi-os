@@ -169,12 +169,39 @@ if ($missing.Count -gt 0) {
     ""
 }
 
+# An image measurement is valid only immediately after its own START.
 "== Timeline =="
+$nextPart = 0
 foreach ($e in $entries) {
     $secs = [math]::Round($e.Tick / 18.2)
+    if ($e.Kind -ge 14 -and $e.Kind -le 17) {
+        if ($nextPart -ne $e.Kind -or $e.Thread -ne $imageThread -or $e.Seq -ne $imageSeq) {
+            "WARNING: incomplete image measurement at #$($e.Seq)"
+            $nextPart = 0
+            continue
+        }
+        $digest += $e.Arg.ToString("x16")
+        $imageSeq++
+        $nextPart++
+        if ($e.Kind -eq 17) {
+            "  Thread $imageThread image SHA-256: $digest"
+            $nextPart = 0
+        }
+        continue
+    }
+    if ($nextPart -gt 14) { "WARNING: interrupted image measurement for thread $imageThread" }
+    $nextPart = 0
+    if ($e.Kind -eq 2) {
+        $nextPart = 14
+        $imageSeq = $e.Seq + 1
+        $imageThread = $e.Thread
+        $digest = ""
+    }
     $line2 = Sentence $e
     "#{0:000} [{1,4}s] {2}" -f $e.Seq, $secs, $line2
 }
+
+if ($nextPart -gt 14) { "WARNING: truncated image measurement for thread $imageThread" }
 
 $kills = @($entries | Where-Object { $_.Kind -eq 4 })
 $denials = @($entries | Where-Object { $_.Kind -eq 3 })

@@ -168,6 +168,7 @@ fn run(line: &[u8]) {
         b"run" => run_program(arg),
         b"mem" => mem_command(),
         b"mem2" => mem2_command(),
+        b"ps" => ps_command(arg),
         b"kill" => kill_command(arg),
         b"threads" => threads_command(),
         b"stress" => stress_command(arg),
@@ -194,7 +195,7 @@ fn run(line: &[u8]) {
 fn help() {
     out(b"ls cat log caps run <prog>", WHITE);
     out(b"grant|revoke secret", WHITE);
-    out(b"tamper repair export forge", WHITE);
+    out(b"ps [tid] kill <tid> export", WHITE);
     out(b"smaptest overflow: halt", RED);
 }
 
@@ -389,11 +390,6 @@ fn finish_grant(pass: &[u8]) {
 
 
 
-/// Programs started with `run` cannot exit or be freed yet (M1e), so only a
-/// few may be started per boot.
-static RUNS: AtomicU32 = AtomicU32::new(0);
-const MAX_RUNS: u32 = 6;
-
 fn run_program(arg: &[u8]) {
     if arg.is_empty() {
         out(b"usage: run <program>", GRAY);
@@ -428,6 +424,10 @@ pub fn program_out(tid: usize, msg: &[u8]) {
     let mut line = [b' '; OUT_WIDTH];
     line[0] = b't';
     let mut i = 1;
+    if tid >= 100 {
+        line[i] = b'0' + (tid / 100 % 10) as u8;
+        i += 1;
+    }
     if tid >= 10 {
         line[i] = b'0' + (tid / 10 % 10) as u8;
         i += 1;
@@ -515,6 +515,37 @@ fn mem2_command() {
     out(&label_num(b"reap failures: ", crate::scheduler::reap_failures()), WHITE);
 }
 
+
+/// Each row shows a thread number, program name and decimal capability mask.
+fn ps_command(arg: &[u8]) {
+    let mut first = 0usize;
+    for &b in arg {
+        if !b.is_ascii_digit() || first * 10 + (b - b'0') as usize >= 250 {
+            out(b"usage: ps [0..249]", GRAY);
+            return;
+        }
+        first = first * 10 + (b - b'0') as usize;
+    }
+    let page = crate::scheduler::process_page(first);
+    if page[0].is_none() {
+        out(b"no live user processes", GRAY);
+        return;
+    }
+    for &(tid, index, caps) in page[..3].iter().flatten() {
+        let name: &[u8] = match crate::programs::PROGRAMS.get(index as usize) {
+            Some(p) => p.name,
+            None => b"boot",
+        };
+        let mut line = label_num(b"t", tid as u64);
+        let n = name.len().min(10);
+        line[5..5 + n].copy_from_slice(&name[..n]);
+        line[16..].copy_from_slice(&label_num(b"c", caps as u64)[..11]);
+        out(&line, WHITE);
+    }
+    if let Some((next, _, _)) = page[3] {
+        out(&label_num(b"next: ps ", next as u64), CYAN);
+    }
+}
 
 /// `kill <n>`: end one user program from the console.
 fn kill_command(arg: &[u8]) {

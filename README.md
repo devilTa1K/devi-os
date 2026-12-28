@@ -26,7 +26,9 @@ It is a learning and portfolio project, not production-grade. The focus is on is
 
 **User programs (in progress)**
 - Separately built Rust user programs, run from the shell, with `SYS_WRITE` and validated user pointers
-- Strict ELF validator with a boot-time malformed-input self-test (segment loading is next)
+- ELF validation and segment loading with W^X permissions
+- Line input, exit, foreground keyboard control, process listing and memory reclamation
+- Embedded program manifests and SHA-256 launch measurements
 
 See [ROADMAP.md](ROADMAP.md) for the full plan and the known limits.
 
@@ -54,18 +56,22 @@ QEMU writes the serial output (including the audit export) to `serial.log`.
 
 This is a learning project and has real limitations, listed honestly in the roadmap. A few examples:
 
-- A dead process's memory is not freed yet
+- The reaper recycles process frames and stacks, but each thread consumes one of 250 IDs until reboot
 - Ring-0 code can rewrite the log and its hash chain in RAM; the host verifier only catches that for history it already received
 - The log is a 64-entry RAM ring and is lost on reboot
 - The shell runs in ring 0, and the tamper/repair demo commands are still open
 
-## Roadmap highlights
+## Check processes and launches
 
-- ELF loader: load segments with their permissions
-- Program syscalls: write, read_line, exit
-- Process lifecycle: exit, free memory, `ps`, `kill`
-- Manifest capabilities, with the audit log recording the SHA-256 of each program started
-- A small user library and sample programs (echo, calc, notes)
+1. Type `run echo`, press Esc to return to the shell, then use `ps`. Each row shows the thread ID, program name and decimal capability mask. Mask 1 permits printing and 33 adds input. The label `boot` marks isolated boot demos. Follow the displayed `ps <id>` prompt for another page.
+2. Use `kill <id>` on the echo thread. Check `ps`, `threads`, and `mem2` after reaping. Run `leaktest` on a fresh boot without other interactive programs.
+3. Run `run hello` and `run helloelf` to exercise both image formats. Type `export`. On Windows run `.\verify-audit.ps1`, `.\explain-audit.ps1` and optionally `python check-images.py serial.log` (Python 3.9+). Use the exact build artifacts from this boot. Run `python -m unittest test_images` for synthetic log tests.
+
+The manifest in `src/programs.rs` supplies capabilities. The launcher accepts only PRINT and INPUT bits. Each successful manifest launch emits START with its capability mask, then DT1 kinds 14 through 17 with four big-endian words of the complete file digest. This consumes five slots in the 64-entry ring. Boot demos emit only START. The Python checker compares observed measurements to local ELF and BIN files and checks the live chain. It cannot prove all launches were recorded, authenticate the host files or detect an omitted suffix. Use the PowerShell verifier for re-exports.
+
+## Next steps
+
+Boot-test the process list and launch measurements, then build a small user library and add calc and notes. See [ROADMAP.md](ROADMAP.md).
 
 ## Contributing
 

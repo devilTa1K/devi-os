@@ -23,7 +23,6 @@ A learning and portfolio project, not production-grade.
 
 ## In progress
 
-
 - [ ] Later (needs a program loader): a ring-3 explainer written in Rust
 
 ## Next
@@ -38,54 +37,22 @@ A learning and portfolio project, not production-grade.
 - SMEP is enabled but has no dedicated test
 - The passphrase hash is built into the kernel image and uses 20,000 SHA-256 rounds, so only a long random passphrase is safe
 
-
-
-
 ## Build note
 - Run .\setup-auth.ps1 once to create src\auth_config.rs (gitignored) before cargo run.
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 ## Next phase: run your own text-mode programs (M1)
 - [x] M1a: per-process address spaces (own page tables, shared kernel half, W^X from the first mapping)
 - [x] M1b: separately built Rust user programs (flat binary, own crate); run from the shell; SYS_WRITE with validated user pointers
 - [x] M1c: ELF loader (strict validator, segment loader with W^X, per-thread range registry for syscall pointers); rotest and nxtest prove the permissions are enforced
 - [x] M1d: program syscalls (write, exit, read_line) with a kernel-owned keyboard focus; Esc and passphrase mode take priority; every hand-over is audited
-- [ ] M1e: process lifecycle: exit, free memory, run from the shell, ps, kill
-- [ ] M1f: manifest capabilities; the audit log records the SHA-256 of each program started
+- [ ] M1e: process lifecycle: exit, free memory, run from the shell, ps, kill (implemented, pending QEMU verification)
+- [ ] M1f: manifest capabilities; the audit log records the SHA-256 of each program started (implemented, pending QEMU verification)
 - [ ] M1g: a small user library and sample programs (echo, calc, notes)
 
-
-
-
-
 - Build note: run .\build-user.ps1 before cargo run (it creates the program binaries the kernel embeds).
-
-
-
-
-
-
-
-
 
 ## M1e: give memory back
 - [x] M1e-1: frame free list with scrubbing, refusal of bad and double frees, boot self-test, mem command
 - [x] M1e-2: address-space teardown (skips the shared frame, refuses the kernel and active tables); the loader frees what it took when a load fails
 - [x] M1e-3: reaper thread, kernel-stack pool, admission control instead of the run cap, thread table of 250, console kill, REAP audit event; leak test returns frames and heap exactly
 - [x] M1e-4: automatic leaktest with a pass or fail verdict, loader failure path tested at every boot, reap completion flag; m1e-verified
-
-
-
-
