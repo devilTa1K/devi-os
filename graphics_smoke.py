@@ -1,0 +1,160 @@
+"""Exercise real QEMU PS/2 events and inspect the emulated VGA scanout."""
+from pathlib import Path
+import argparse
+import struct
+import tempfile
+import time
+import zlib
+
+from smoke import BOOT, TAG, boot, enter, keypress, request, snapshot
+
+W, H = 1024, 768
+OUT = Path("target/desktop-tests")
+MINT, SALMON, GOLD, BORDER = 0x62EED3, 0xFF907D, 0xFFCD75, 0x47617A
+
+
+def save_png(pixels, name):
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    data = b"".join(b"\0" + pixels[i:i+3*W] for i in range(0, len(pixels), 3*W))
+    header = struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+    png += chunk(b"IDAT", zlib.compress(data)) + chunk(b"IEND", b"")
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / (name + ".png")).write_bytes(png)
+
+
+def pixel(pixels, x, y):
+    pos = 3 * (y * W + x)
+    return int.from_bytes(pixels[pos:pos+3], "big")
+
+
+def pointer(pixels):
+    # Only the pointer uses this outline and pure white fill.
+    start = 0
+    while True:
+        pos = pixels.find(b"\x06\x10\x1b", start)
+        if pos < 0:
+            return None
+        start = pos + 1
+        if pos % 3:
+            continue
+        y, x = divmod(pos // 3, W)
+        if (x + 5 < W and y + 12 < H and
+                pixel(pixels, x+1, y+2) == 0x06101B and
+                pixel(pixels, x+2, y+6) == 0xFFFFFF and
+                pixel(pixels, x+4, y+6) == 0x06101B and
+                pixel(pixels, x+5, y+12) == 0xFFFFFF):
+            return x, y
+
+
+class Desktop:
+    def __init__(self, proc, folder):
+        self.proc, self.folder = proc, folder
+
+    def grab(self):
+        request(self.proc, "screendump", filename="screen.ppm")
+        image = (self.folder / "screen.ppm").read_bytes()
+        magic, size, scale, data = image.split(b"\n", 3)
+        if (magic, size, scale) != (b"P6", b"1024 768", b"255"):
+            return b""
+        assert len(data) == 3 * W * H
+        return data
+
+    def wait(self, description, test, timeout=20):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            frame = self.grab()
+            if frame and test(frame):
+                return frame
+            time.sleep(.15)
+        if frame:
+            save_png(frame, "failure")
+        raise AssertionError(f"Timeout waiting for {description}, pointer {pointer(frame)}")
+
+    def at(self, x, y, color):
+        return self.wait(f"pixel {x},{y} = {color:06x}", lambda f: pixel(f, x, y) == color)
+
+    def move(self, x, y):
+        current = pointer(self.wait("pointer", pointer))
+        for _ in range(12):
+            dx, dy = x-current[0], y-current[1]
+            if dx == dy == 0:
+                return
+            # Avoid QEMU PS/2 saturation. Measure movement instead of assuming
+            # a particular QMP scaling factor or an arbitrary sleep interval.
+            events = [{"type": "rel", "data": {"axis": axis, "value": max(-100, min(100, delta))}}
+                      for axis, delta in (("x", dx), ("y", dy)) if delta]
+            request(self.proc, "input-send-event", events=events)
+            frame = self.wait("pointer motion", lambda f: pointer(f) not in (current, None))
+            current = pointer(frame)
+        raise AssertionError(f"Pointer stopped at {current}, wanted {(x,y)}")
+
+    def button(self, down, which="left"):
+        event = {"type": "btn", "data": {"down": down, "button": which}}
+        request(self.proc, "input-send-event", events=[event])
+        time.sleep(.1)
+
+    def click(self, x, y, which="left"):
+        self.move(x, y)
+        self.button(True, which)
+        self.button(False, which)
+
+    def drag(self, x, y, dx, dy):
+        self.move(x, y)
+        self.button(True)
+        self.move(x+dx, y+dy)
+        self.button(False)
+
+
+def smoke(exe):
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        (folder / "boot.bin").write_bytes(BOOT.read_bytes())
+        disk = folder / "test.img"
+        disk.write_bytes(TAG.ljust(1024 * 1024, b"\0"))
+        with boot(folder, exe, "GUI") as p:
+            enter(p, "desk")
+            screen = Desktop(p, folder)
+            screen.at(254, 186, MINT)
+            save_png(screen.wait("cursor", pointer), "workspace")
+            screen.click(685, 293)
+            screen.at(588, 136, SALMON)
+            print("PASS: PS/2 motion and launcher click")
+            screen.drag(672, 138, -160, -28)
+            screen.at(428, 108, SALMON)
+            screen.drag(722, 506, 60, 60)
+            screen.at(791, 300, BORDER)
+            screen.click(738, 108)
+            screen.at(34, 68, SALMON)
+            screen.click(958, 68)
+            screen.at(428, 108, SALMON)
+            screen.click(705, 108)
+            screen.at(254, 186, MINT)
+            screen.click(550, 723)
+            screen.at(428, 108, SALMON)
+            screen.click(770, 108)
+            screen.at(254, 186, MINT)
+            print("PASS: drag, resize, maximize, restore, minimize, dock, close")
+            screen.click(473, 723)
+            screen.at(152, 167, GOLD)
+            for key in "mouse":
+                keypress(p, key)
+            screen.click(660, 420)
+            screen.move(840, 440)
+            screen.click(840, 440, "right")
+            screen.at(254, 186, MINT)
+            keypress(p, "esc")
+            screen.at(118, 107, 0x89BBFF)
+            screen.click(629, 723)
+            save_png(screen.at(122, 118, 0xB4A1FF), "windows")
+        block = snapshot(disk.read_bytes()[1024:1536], 2)
+        assert block and block[1][0] == b"mouse", block
+        print("PASS: note typed and saved to disk, right-click, Esc, system window")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--qemu", default="qemu-system-x86_64")
+    smoke(parser.parse_args().qemu)

@@ -11,7 +11,7 @@ const PANEL:Color=0x203047;
 const MINT:Color=0x62eed3;
 const ACCENT:[Color;COUNT]=[MINT,0x89bbff,0xffcd75,0xff907d,0xb4a1ff,0x67dfaf];
 const NAME:[&[u8];COUNT]=[b"Workspace",b"Terminal",b"Notes",b"Calculator",b"System",b"Audit"];
-const KEYS:&[u8;20]=b"C%</789*456-123+0===";
+const KEYS:&[u8;18]=b"C%</789*456-123+0=";
 static FRAME:Mutex<Canvas>=Mutex::new(Canvas([0;W*H]));
 static UI:Mutex<Ui>=Mutex::new(Ui::new());
 
@@ -38,10 +38,16 @@ fn wallpaper(c:&mut Canvas) {
         ([477,498,531,476,534,562,517,578,557,591,545,575,527,512,465,509,453],0x162a44),
         ([518,572,602,558,624,588,639,617,656,610,654,609,584,558,601,546,521],0x0b192c),
     ] {
+        // Fill horizontal spans, not hundreds of single-pixel column loops.
         for k in 0..16 {
-            for dx in 0..64 {
-                let y=points[k]+(points[k+1]-points[k])*dx/64;
-                c.fill(k as i32*64+dx,y,1,768-y,color);
+            let a:i32=points[k];
+            let b:i32=points[k+1];
+            let x=k as i32*64;
+            let bottom=a.max(b);
+            c.fill(x,bottom,64,768-bottom,color);
+            for y in a.min(b)..bottom {
+                let span=1+((y-a.min(b))*64)/(a-b).abs();
+                c.fill(if a<b {x} else {x+64-span},y,span,1,color);
             }
         }
     }
@@ -83,12 +89,11 @@ struct Ui {
     x:i32, y:i32, buttons:u8,
     slot:u8, note:[u8;64], len:usize, dirty:bool, notice:&'static [u8],
     expression:[u8;28], count:usize, result:bool, error:bool,
-    last_tick:u64,
 }
 impl Ui {
     const fn new()->Self {
         Self{windows:Windows::new(),x:512,y:384,buttons:0,slot:0,note:[0;64],len:0,
-            dirty:false,notice:b"",expression:[0;28],count:0,result:false,error:false,last_tick:0}
+            dirty:false,notice:b"",expression:[0;28],count:0,result:false,error:false}
     }
 
     fn load_note(&mut self,id:u8) {
@@ -209,7 +214,7 @@ impl Ui {
                 }
             }
             CALC=>{
-                for i in 0..20 {
+                for i in 0..KEYS.len() {
                     if button(i).has(u,v) {self.calc(KEYS[i]);break;}
                 }
             }
@@ -255,7 +260,7 @@ fn tile(i:usize)->Rect {
     Rect::new(22+174*(i%3) as i32,75+133*(i/3) as i32,164,119)
 }
 fn button(i:usize)->Rect {
-    Rect::new(19+73*(i%4) as i32,115+59*(i/4) as i32,68,53)
+    Rect::new(19+73*(i%4) as i32,115+59*(i/4) as i32,if i==17 {214} else {68},53)
 }
 
 fn terminal(c:&mut Canvas,x:i32,y:i32) {
@@ -316,9 +321,9 @@ impl Ui {
                 let label=if self.error { &b"Invalid or overflow"[..] }
                     else if self.count==0 { &b"0"[..] } else { &self.expression[..self.count] };
                 c.text(x+302-label.len() as i32*10,y+68,label,if self.error {ACCENT[CALC]} else {INK});
-                for i in 0..18 {
+                for i in 0..KEYS.len() {
                     let b=button(i);
-                    let bw=if i==17 {214} else {b.w};
+                    let bw=b.w;
                     c.round(x+b.x,y+b.y,bw,b.h,9,if i==17 {MINT} else {PANEL});
                     let fg=if i==17 {SURFACE} else if i<4 || i%4==3 {ACCENT[CALC]} else {INK};
                     c.text(x+b.x+bw/2-5,y+b.y+17,&KEYS[i..i+1],fg);
@@ -464,7 +469,6 @@ pub fn poll(queue:&ArrayQueue<Motion>,refresh:bool) {
         full|=ui.event(e);
     }
     if full || old!=(ui.x,ui.y) {
-        ui.last_tick=crate::interrupts::ticks();
         ui.present(full,old);
     }
 }

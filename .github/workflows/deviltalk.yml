@@ -78,3 +78,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-system-x86
           python3 make_iso.py
           python3 -u smoke.py
+      - name: Test graphics, window controls and PS/2 mouse
+        run: python3 -u graphics_smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-screens
+          path: target/desktop-tests/*.png
+          if-no-files-found: ignore
+          retention-days: 7
