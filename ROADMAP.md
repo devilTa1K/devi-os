@@ -61,11 +61,11 @@ A learning and portfolio project, not production-grade.
 
 | Area | Implemented scope | Remaining work |
 |---|---|---|
-| Storage | IDE PIO driver for a dedicated QEMU disk, signature check, two alternating SHA-256 snapshots, readback after flush | General block device queue and storage beyond six files |
-| Files | Six shared text files, read/write/clear from the shell or notes app | Directories, variable lengths and per-user access rules |
+| Storage | Two labeled QEMU IDE disks, verified writes, alternating metadata and file extents, recovery | General block device queue and dynamic allocation |
+| Files | Shared hierarchical shell filesystem, 63 entries, 8 KiB binary files, six separate note slots | Ring-3 file handles and per-user access rules |
 | Shell | Program launcher, paginated process list, scrolling program output, session and diagnostic commands | History, completion and pipes |
 | IPC | Eight-entry FIFO with separate send and receive capabilities and kernel-supplied sender ID | Private channels, blocking receives and access control per channel |
-| Network | In-memory IPv4/UDP loopback echo, checksums and default-deny policy | NIC driver, external networking, routing and TCP |
+| Network | Local echo and opt-in RTL8139 with QEMU NAT, IPv4 default route, DNS A queries, UDP and HTTP/TCP | DHCP, TLS, application sockets and asynchronous polling |
 | Identities | Guest, operator and optional analyst credential, audited login and logout | General user database, process identity and separate home directories |
 | Desktop | QEMU Standard VGA framebuffer, PS/2 pointer, stacking compositor, dock, six built-in windows, keyboard fallback | Isolated GUI clients, alternate resolutions, USB HID and accessibility |
 | Monitoring | Offline rules and optional host-trained transition model, terminal and Tk views | Validation against labeled captures and long-running streaming analysis |

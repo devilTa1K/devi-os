@@ -42,7 +42,8 @@ The six built-in windows are Workspace, Terminal, Notes, Calculator, System and 
 - Line input, exit, foreground keyboard control, process listing and memory reclamation
 - Embedded program manifests and SHA-256 launch measurements
 - Calculator, notes, bounded message queue and ring-3 audit review
-- Optional QEMU IDE persistence for six shared files, with alternating snapshots
+- [Shared directory tree](TESTING.md#shared-filesystem), text and binary files, recovery on reboot and six independent notes
+- [Opt-in QEMU networking](TESTING.md#external-networking) with an RTL8139 driver, smoltcp IPv4, DNS, UDP and HTTP over TCP
 - Guest, optional analyst and operator sessions, plus a local IPv4/UDP echo test
 - Graphical desktop, text fallback, host audit monitor and experimental BIOS ISO builder
 
@@ -87,7 +88,7 @@ The manifest in `src/programs.rs` supplies capabilities. The launcher checks the
 
 ## Next steps
 
-Further work includes thread ID reuse, a general filesystem, per-user data isolation, hardware networking and isolated graphical clients. See [ROADMAP.md](ROADMAP.md).
+Further work includes thread ID reuse, per-user file access, application file handles, TLS and isolated graphical clients. See [ROADMAP.md](ROADMAP.md).
 
 ## Contributing
 
