@@ -18,12 +18,14 @@ fn write(target: u8, lba: usize, mut block: Sector) -> Option<()> {
 }
 
 fn extent(id: usize, node: Node) -> usize {
-    19 + ((id - 1) * 2 + node.bank as usize) * 16
+    if node.start!=0 {node.start as usize}
+    else {19 + ((id - 1) * 2 + node.bank as usize) * 16}
 }
 
 fn load(s: &mut Store, bank: usize, header: &Sector) -> Option<u64> {
     let gen = u64::from_le_bytes(header[8..16].try_into().ok()?);
-    if &header[..8] != b"DTFS0001" || gen == 0 || gen as usize % 2 != bank
+    let magic=if s.dynamic {b"DTFS0002"} else {b"DTFS0001"};
+    if &header[..8] != magic || gen == 0 || gen as usize % 2 != bank
         || Sha256::digest(&header[..480])[..] != header[480..] { return None; }
     let mut hash = Sha256::new();
     for i in 0..8 {
@@ -33,7 +35,7 @@ fn load(s: &mut Store, bank: usize, header: &Sector) -> Option<u64> {
             s.tree.nodes[8*i+j] = Node::decode(row)?;
         }
     }
-    if hash.finalize()[..] != header[16..48] || !s.tree.valid() { return None; }
+    if hash.finalize()[..] != header[16..48] || !s.tree.valid() || !s.tree.layout_ok(s.dynamic) { return None; }
     for id in 1..N {
         let node = s.tree.nodes[id];
         if node.kind != FILE { continue; }
@@ -48,7 +50,9 @@ fn load(s: &mut Store, bank: usize, header: &Sector) -> Option<u64> {
 
 pub fn mount(s: &mut Store) -> Option<u64> {
     let tag = read(s.target, 0)?;
+    s.dynamic=s.target==1 && &tag[..16]==b"DT-FILES-V2-QEMU";
     let expected = match s.target {
+        1 if s.dynamic => b"DT-FILES-V2-QEMU",
         1 => b"DT-FILES-V1-QEMU",
         2 => b"DT-ADMIN-V1-QEMU",
         3 => b"DT-STAFF-V1-QEMU",
@@ -80,7 +84,7 @@ pub fn commit(s: &Store, generation: u64, changed: Option<usize>) -> Option<()> 
         write(s.target, 3 + bank * 8 + i, block)?;
     }
     let mut h = [0; 512];
-    h[..8].copy_from_slice(b"DTFS0001");
+    h[..8].copy_from_slice(if s.dynamic {b"DTFS0002"} else {b"DTFS0001"});
     h[8..16].copy_from_slice(&generation.to_le_bytes());
     h[16..48].copy_from_slice(&hash.finalize());
     let sum = Sha256::digest(&h[..480]);

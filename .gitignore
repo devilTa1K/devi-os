@@ -13,5 +13,6 @@ __pycache__/
 *.pyc
 deviltalk-notes.img
 deviltalk-files.img
+deviltalk-files-v2.img
 deviltalk-homes.img
 src/analyst_config.rs

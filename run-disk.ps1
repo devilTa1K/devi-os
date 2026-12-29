@@ -1,5 +1,5 @@
 # QEMU only. Use a dedicated regular file, never a physical drive.
-param([switch]$Network)
+param([switch]$Network, [switch]$LargeFiles)
 $ErrorActionPreference = "Stop"
 Push-Location $PSScriptRoot
 try {
@@ -43,7 +43,17 @@ try {
         } finally { $file.Dispose() }
     }
     Initialize-GuestImage 'deviltalk-notes.img' 'DT-NOTES-V1-QEMU'
-    Initialize-GuestImage 'deviltalk-files.img' 'DT-FILES-V1-QEMU'
+    $shared = 'deviltalk-files.img'
+    if ($LargeFiles) {
+        $shared = 'deviltalk-files-v2.img'
+        if (!(Test-Path -LiteralPath $shared) -and (Test-Path -LiteralPath 'deviltalk-files.img')) {
+            python .\upgrade_files.py
+            if ($LASTEXITCODE) { throw 'Could not copy the old files volume' }
+        }
+        Initialize-GuestImage $shared 'DT-FILES-V2-QEMU'
+    } else {
+        Initialize-GuestImage $shared 'DT-FILES-V1-QEMU'
+    }
     Initialize-GuestImage 'deviltalk-homes.img' 'DT-ADMIN-V1-QEMU' 'DT-STAFF-V1-QEMU'
     $nic = @("-nic", "none")
     if ($Network) { $nic = @("-nic", "user,model=rtl8139") }
@@ -63,6 +73,6 @@ try {
             Write-Host "Previous capture saved to $backup"
         }
     }
-    & qemu-system-x86_64 @nic -machine pc -vga std -cpu max -smp 1 -no-reboot -serial file:serial.log -drive "format=raw,if=ide,index=0,snapshot=on,file=$boot" -drive "format=raw,if=ide,index=1,file=deviltalk-notes.img" -drive "format=raw,if=ide,index=2,file=deviltalk-files.img" -drive "format=raw,if=ide,index=3,file=deviltalk-homes.img"
+    & qemu-system-x86_64 @nic -machine pc -vga std -cpu max -smp 1 -no-reboot -serial file:serial.log -drive "format=raw,if=ide,index=0,snapshot=on,file=$boot" -drive "format=raw,if=ide,index=1,file=deviltalk-notes.img" -drive "format=raw,if=ide,index=2,file=$shared" -drive "format=raw,if=ide,index=3,file=deviltalk-homes.img"
     if ($LASTEXITCODE) { throw "QEMU exited with code $LASTEXITCODE" }
 } finally { Pop-Location }

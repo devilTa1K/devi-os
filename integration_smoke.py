@@ -42,6 +42,19 @@ def full_file(folder, disk):
     assert data[35*512:51*512] == payload
     assert data[start:start+8192] == payload
     print("PASS: 8192-byte copy and bounds")
+    from upgrade_files import convert
+    upgraded = convert(data)
+    disk.write_bytes(upgraded)
+    with boot(folder, "qemu-system-x86_64", 9, files=True) as p:
+        check(p, "fs", "32 KiB/file")
+        check(p, "dump full 510", "fe ff 00 01")
+        check(p, "append full xyz", "saved to disk")
+        check(p, "mv full larger", "saved to disk")
+        check(p, "cat larger 8192", "xyz")
+    with boot(folder, "qemu-system-x86_64", 10, files=True) as p:
+        check(p, "stat larger", "bytes 8195")
+        check(p, "dump test 510", "fe ff 00 01")
+    print("PASS: V1 to V2 copy, dynamic allocation, rename, persistence")
 
 
 def filesystem(folder):

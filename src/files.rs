@@ -10,13 +10,14 @@ pub struct Store {
     pub data: [[u8; MAX]; N],
     pub stage: [u8; MAX],
     pub target: u8,
+    pub dynamic:bool,
     generation: Option<u64>,
 }
 
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 const fn empty() -> Store {
-    Store { tree: Tree::new(), data: [[0; MAX]; N], stage: [0; MAX], target: 0, generation: None }
+    Store { tree: Tree::new(), data: [[0; MAX]; N], stage: [0; MAX], target: 0, dynamic:false, generation: None }
 }
 
 static STORES: [spin::Mutex<Store>; 3] = [const { spin::Mutex::new(empty()) }; 3];
@@ -29,7 +30,7 @@ pub fn mount() {
         #[cfg(feature = "notes-disk")]
         { s.generation = crate::volume::mount(&mut s); }
         #[cfg(not(feature = "notes-disk"))]
-        { s.generation = Some(0); }
+        { s.dynamic=true; s.generation = Some(0); }
     }
 }
 
@@ -73,6 +74,8 @@ impl Store {
         let old = self.tree.nodes[id];
         let next = self.generation.and_then(|g| g.checked_add(1)).ok_or(&b"volume offline"[..])?;
         if let Some(len) = size {
+            if len>MAX || (!self.dynamic && len>LEGACY) {return Err(b"file too large");}
+            node.start=if self.dynamic {self.tree.allocate(len)?} else {0};
             node.size = len as u16;
             node.bank = old.bank ^ 1;
             node.digest = Sha256::digest(&self.stage[..len]).into();
@@ -101,7 +104,7 @@ impl Store {
                     2 => b"operator home", 3 => b"analyst home", _ => b"shared files"
                 }, WHITE);
                 out(&label_num(b"free entries ", t.nodes[1..].iter().filter(|n| n.kind == 0).count() as u64), WHITE);
-                out(b"8192 bytes/file | fshelp", GRAY);
+                out(if self.dynamic {b"32 KiB/file | dynamic"} else {b"8 KiB/file | fixed"}, GRAY);
             }
             b"pwd" => {
                 let mut pos = MAX;
@@ -192,6 +195,7 @@ impl Store {
                             self.change(t.vacant()?, dst, Some(len))?;
                         } else {
                             if t.under(parent, id) { return Err(b"directory cycle"); }
+                            dst.start = node.start;
                             dst.digest = node.digest;
                             dst.bank = node.bank;
                             dst.size = node.size;
