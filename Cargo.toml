@@ -20,6 +20,15 @@ smoltcp = { version = "=0.12.0", default-features = false, features = ["alloc", 
 [profile.dev.package.smoltcp]
 opt-level = 2
 
+[profile.dev.package.digest]
+opt-level = 3
+
+[profile.dev.package.block-buffer]
+opt-level = 3
+
+[profile.dev.package.generic-array]
+opt-level = 3
+
 [profile.dev.package.sha2]
 opt-level = 3
 

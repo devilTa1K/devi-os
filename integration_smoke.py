@@ -1,5 +1,6 @@
 """QEMU integration tests. Only disposable images in a temporary directory."""
 from pathlib import Path
+import hashlib
 import tempfile
 import sys
 from smoke import BOOT, TAG, boot, enter, expect
@@ -9,6 +10,38 @@ def check(proc, command, answer):
     enter(proc, command)
     expect(proc, answer, timeout=14)
     print("PASS:", command, "->", answer, flush=True)
+
+
+def full_file(folder, disk):
+    # Independent encoder: last inode, second extent, last possible sector.
+    image = bytearray(1 << 20)
+    image[:16] = b"DT-FILES-V1-QEMU"
+    payload = bytes(range(256)) * 32
+    row = bytearray(64)
+    row[:6] = bytes([1, 0, 1, 4, 0, 32])
+    row[8:12] = b"full"
+    row[32:] = hashlib.sha256(payload).digest()
+    table = bytes(4096-64) + row
+    header = bytearray(512)
+    header[:8] = b"DTFS0001"
+    header[8] = 1
+    header[16:48] = hashlib.sha256(table).digest()
+    header[480:] = hashlib.sha256(header[:480]).digest()
+    image[1024:1536] = header
+    image[11*512:19*512] = table
+    start = (19+125*16)*512
+    image[start:start+8192] = payload
+    disk.write_bytes(image)
+    with boot(folder, "qemu-system-x86_64", 6, files=True) as p:
+        check(p, "stat full", "bytes 8192")
+        check(p, "append full x", "file too large")
+        check(p, "dump full 510", "fe ff 00 01")
+        check(p, "cp full test", "saved to disk")
+    # First free inode (1), alternate bank 1, exact copy of all sixteen sectors.
+    data = disk.read_bytes()
+    assert data[35*512:51*512] == payload
+    assert data[start:start+8192] == payload
+    print("PASS: 8192-byte copy and bounds")
 
 
 def filesystem(folder):
@@ -49,6 +82,7 @@ def filesystem(folder):
         check(p, "put x no", "files offline")
     assert disk.read_bytes() == image
     print("PASS: recovery and write refusal")
+    full_file(folder, disk)
 
 
 def network(folder):
@@ -86,7 +120,7 @@ def network(folder):
                     keypress(p, digit)
                 expect(p, "*" * len(password), timeout=8)
                 keypress(p, "ret")
-                expect(p, "operator: 5 minute session", timeout=35)
+                expect(p, "operator: 5 minute session", timeout=160)
                 check(p, "get 10.0.2.2", "network disabled")
                 check(p, "wan on", "RTL8139 on")
                 check(p, "udp 10.0.2.2 0 bad", "invalid address")

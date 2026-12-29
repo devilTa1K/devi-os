@@ -464,7 +464,9 @@ fn finish_grant(pass: &[u8]) {
         return;
     }
     let analyst = ANALYST_PENDING.swap(false, Ordering::Relaxed);
+    out(b"checking passphrase...", GRAY);
     let verified = if analyst { auth::verify_analyst(pass) } else { auth::verify(pass) };
+    clear_output();
     if verified {
         FAILS.store(0, Ordering::Relaxed);
         if login {
