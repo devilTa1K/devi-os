@@ -101,6 +101,29 @@ def filesystem(folder):
         program_ready(p)
         check(p, "quit", "Input: SHELL")
         print("PASS: ring-3 shared file open, read, EOF and ROM isolation")
+        import re
+        from smoke import screen
+        check(p, "run recv", "Waiting for message")
+        match = re.search(r"t([0-9]+): Waiting for message",screen(p))
+        assert match, "could not identify receiver"
+        tid = match[1]
+        check(p, "ps " + tid, "recv")
+        check(p, "kill " + tid, "ended thread " + tid)
+        check(p, "ps " + tid, "no live user processes")
+    # The Windows builder supplies a digest, never a local credential.
+    import runpy
+    from monitor import events
+    log = folder / "serial2.log"
+    rows = events(log)
+    assert any(kind==13 and thread==int(tid) for _,_,kind,thread,_ in rows), "receiver was not reaped"
+    print("PASS: QEMU process listing, kill and reap")
+    digest = BOOT.with_name("view.sha256")
+    if digest.exists():
+        raw=log.read_bytes()
+        lines=raw[:raw.rfind(b"\n")+1].decode("ascii").splitlines()
+        records=list(runpy.run_path("check-images.py")["launches"](lines))
+        assert any(caps==545 and sha==digest.read_text().strip() for _,caps,sha in records)
+        print("PASS: viewer measurement and manifest match Windows build")
     image = bytearray(disk.read_bytes())
     bank = max(range(2), key=lambda i: int.from_bytes(image[520+512*i:528+512*i], "little"))
     # Damage the current data extent of inode 2. Its previous bank must survive.

@@ -17,6 +17,14 @@ jobs:
         run: |
           python -m unittest discover -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $sample = Join-Path $env:RUNNER_TEMP "image-tests"
+          New-Item -ItemType Directory -Path $sample -Force | Out-Null
+          Copy-Item run-disk.ps1,upgrade_files.py $sample
+          & "$sample/run-disk.ps1" -PrepareOnly
+          & "$sample/run-disk.ps1" -PrepareOnly -LargeFiles
+          & "$sample/run-disk.ps1" -PrepareOnly -LargeFiles
+          if ((Get-Item "$sample/deviltalk-homes.img").Length -ne 2MB) { throw 'Invalid home geometry' }
+          if ((Get-Item "$sample/deviltalk-files-v2.img").Length -ne 1MB) { throw 'Invalid V2 geometry' }
           rustup toolchain install nightly --profile minimal --component rust-src,llvm-tools-preview
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           rustc +nightly --edition 2021 --test user/hello/src/math.rs -o "$env:RUNNER_TEMP/math.exe"
@@ -62,16 +70,20 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo bootimage --features notes-disk
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          (Get-FileHash user/hello/view.elf -Algorithm SHA256).Hash.ToLowerInvariant() |
+            Set-Content -Encoding ascii target/x86_64-deviltalk/debug/view.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: ci-boot
-          path: target/x86_64-deviltalk/debug/bootimage-deviltalk.bin
+          path: |
+            target/x86_64-deviltalk/debug/bootimage-deviltalk.bin
+            target/x86_64-deviltalk/debug/view.sha256
           if-no-files-found: error
           retention-days: 1
   smoke:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
         with:
@@ -80,11 +92,10 @@ jobs:
         with:
           name: ci-boot
           path: target/x86_64-deviltalk/debug
-      - name: Install QEMU and prepare the ISO
+      - name: Install QEMU
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-system-x86
-          python3 make_iso.py
       - name: Test external UDP and HTTP over QEMU NAT
         run: python3 -u integration_smoke.py --network-ci
       - name: Test file volume
@@ -95,7 +106,9 @@ jobs:
         run: python3 -u graphics_smoke.py
       - name: Check text mode, persistence and ISO boot
         if: ${{ !cancelled() }}
-        run: python3 -u smoke.py
+        run: |
+          python3 make_iso.py
+          python3 -u smoke.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

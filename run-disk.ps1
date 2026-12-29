@@ -1,14 +1,16 @@
 # QEMU only. Use a dedicated regular file, never a physical drive.
-param([switch]$Network, [switch]$LargeFiles)
+param([switch]$Network, [switch]$LargeFiles, [switch]$PrepareOnly)
 $ErrorActionPreference = "Stop"
 Push-Location $PSScriptRoot
 try {
-    if (-not (Test-Path src/auth_config.rs)) { throw 'Run .\setup-auth.ps1 once first.' }
-    & .\build-user.ps1
-    cargo bootimage --features notes-disk
-    if ($LASTEXITCODE) { throw 'Kernel image build failed' }
-    $boot = 'target/x86_64-deviltalk/debug/bootimage-deviltalk.bin'
-    if (-not (Test-Path -LiteralPath $boot -PathType Leaf)) { throw "Missing $boot" }
+    if (!$PrepareOnly) {
+        if (-not (Test-Path src/auth_config.rs)) { throw 'Run .\setup-auth.ps1 once first.' }
+        & .\build-user.ps1
+        cargo bootimage --features notes-disk
+        if ($LASTEXITCODE) { throw 'Kernel image build failed' }
+        $boot = 'target/x86_64-deviltalk/debug/bootimage-deviltalk.bin'
+        if (-not (Test-Path -LiteralPath $boot -PathType Leaf)) { throw "Missing $boot" }
+    }
     function Initialize-GuestImage($name, $tag, $second = $null) {
         $size = if ($second) { 2MB } else { 1MB }
         $disk = Join-Path $PSScriptRoot $name
@@ -55,6 +57,7 @@ try {
         Initialize-GuestImage $shared 'DT-FILES-V1-QEMU'
     }
     Initialize-GuestImage 'deviltalk-homes.img' 'DT-ADMIN-V1-QEMU' 'DT-STAFF-V1-QEMU'
+    if ($PrepareOnly) { return }
     $nic = @("-nic", "none")
     if ($Network) { $nic = @("-nic", "user,model=rtl8139") }
     # Keep the previous host capture before QEMU opens serial.log for writing.
