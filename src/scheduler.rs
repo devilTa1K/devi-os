@@ -37,6 +37,8 @@ struct Thread {
 struct Scheduler {
     threads: Vec<Thread>,
     current: usize,
+    // A short input turn must resume the ordinary rotation where it left off.
+    rotation: usize,
 }
 
 impl Scheduler {
@@ -48,11 +50,15 @@ impl Scheduler {
         self.threads[self.current].rsp = current_rsp;
         // Round-robin, skipping dead threads. Thread 0 (the kernel) is
         // never dead, so this always finds a live thread.
-        for _ in 0..n {
-            self.current = (self.current + 1) % n;
-            if !self.threads[self.current].dead {
-                break;
+        let input = INPUT_PENDING.swap(false, Ordering::Relaxed);
+        if input && self.current != 0 {
+            self.current = 0;
+        } else {
+            for _ in 0..n {
+                self.rotation = (self.rotation + 1) % n;
+                if !self.threads[self.rotation].dead { break; }
             }
+            self.current = self.rotation;
         }
         let next = &self.threads[self.current];
         if next.kstack_top != 0 {
@@ -63,6 +69,12 @@ impl Scheduler {
         crate::memory::switch_address_space(next.cr3);
         next.rsp
     }
+}
+
+static INPUT_PENDING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+pub fn wake_input() {
+    INPUT_PENDING.store(true,Ordering::Relaxed);
 }
 
 static SCHEDULER: Mutex<Option<Scheduler>> = Mutex::new(None);
@@ -81,6 +93,7 @@ pub fn init() {
                 _stack: Vec::new().into_boxed_slice(),
             }],
             current: 0,
+            rotation: 0,
         });
     });
 }

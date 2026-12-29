@@ -90,11 +90,13 @@ pub fn interrupt() {
     if flags & 0xc0 != 0 { *DECODER.lock() = Decoder::new(); return; }
     if flags & 0x20 == 0 {
         crate::task::keyboard::add_scancode(b);
+        crate::scheduler::wake_input();
     } else if let Some(event) = DECODER.lock().feed(b) {
         if crate::video::active() {
             if let Some(q) = QUEUE.get() {
                 // Preserve the most recent button state under load.
                 let _ = q.force_push(event);
+                crate::scheduler::wake_input();
                 WAKER.wake();
             }
         }

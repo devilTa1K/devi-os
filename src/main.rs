@@ -39,6 +39,7 @@ mod tree;
 mod files;
 mod rtl;
 mod wan;
+mod history;
 mod shell;
 mod desktop;
 mod video;

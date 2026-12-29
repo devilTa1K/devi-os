@@ -65,10 +65,13 @@ pub async fn print_keypresses() {
 
     while let Some(scancode) = scancodes.next().await {
         if let Ok(Some(key_event)) = keyboard.add_byte(scancode) {
-            if let Some(DecodedKey::Unicode(c)) = keyboard.process_keyevent(key_event) {
-                crate::shell::handle_char(c);
+            use pc_keyboard::KeyCode;
+            match keyboard.process_keyevent(key_event) {
+                Some(DecodedKey::Unicode(c)) => crate::shell::handle_char(c),
+                Some(DecodedKey::RawKey(KeyCode::ArrowUp)) => crate::shell::handle_char('\u{2191}'),
+                Some(DecodedKey::RawKey(KeyCode::ArrowDown)) => crate::shell::handle_char('\u{2193}'),
+                _ => {}
             }
         }
     }
 }
-

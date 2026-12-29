@@ -164,6 +164,17 @@ def smoke(exe):
             rows = screen(p).splitlines()[17:21]
             assert any("LOGIN" in r[26:53] for r in rows), rows
             print("PASS: log shows the rejected guest command")
+            keypress(p, "up")
+            expect(p, "> log_", timeout=5)
+            keypress(p, "down")
+            expect(p, "> _", timeout=5)
+            for key in ("u","p","t","tab"):
+                keypress(p, key)
+            expect(p, "> uptime_", timeout=5)
+            keypress(p, "ret")
+            time.sleep(.6)
+            assert "ticks:" in screen(p).splitlines()[17][26:53]
+            print("PASS: command history, draft restore and Tab completion")
             enter(p, "net local")
             expect(p, "packet dropped")
             enter(p, "textdesk")

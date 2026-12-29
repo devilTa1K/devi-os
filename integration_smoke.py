@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib
 import tempfile
 import sys
-from smoke import BOOT, TAG, boot, enter, expect
+from smoke import BOOT, TAG, boot, enter, expect, keypress
 
 
 def check(proc, command, answer):
@@ -54,6 +54,19 @@ def filesystem(folder):
         check(p, "put a hello", "saved to disk")
         check(p, "append a world", "saved to disk")
         check(p, "cat a", "helloworld")
+        for key in "cat a ":
+            keypress(p, "spc" if key==" " else key)
+        from smoke import request
+        request(p, "send-key", keys=[{"type":"qcode","data":"shift"},{"type":"qcode","data":"backslash"}],
+                **{"hold-time":40})
+        expect(p, "cat a |_", timeout=5)
+        import time
+        time.sleep(.1)
+        for key in "upper":
+            keypress(p, key)
+        keypress(p, "ret")
+        expect(p, "HELLOWORLD", timeout=5)
+        print("PASS: shared file through upper filter")
         check(p, "cp a b", "saved to disk")
         check(p, "mv b /copy.bin", "saved to disk")
         check(p, "hex /copy.bin 00ff", "saved to disk")

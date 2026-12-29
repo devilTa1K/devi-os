@@ -199,6 +199,21 @@ impl Store {
                         }
                     }
                     _ if t.directory(id) => return Err(b"is a directory"),
+                    b"cat" if rest.starts_with(b"|") => {
+                        // One bounded filter. Never dispatch a command read from file data.
+                        let data=&self.data[id][..len];
+                        match rest[1..].trim_ascii() {
+                            b"count"=>out(&label_num(b"bytes ",len as u64),WHITE),
+                            transform @ (b"upper"|b"lower")=>{
+                                let preview=&mut self.stage[..len.min(108)];
+                                preview.copy_from_slice(&data[..preview.len()]);
+                                if transform==b"upper" {preview.make_ascii_uppercase();}
+                                else {preview.make_ascii_lowercase();}
+                                page(preview,0)?;
+                            }
+                            _=>return Err(b"use upper, lower or count"),
+                        }
+                    }
                     b"cat" => page(&self.data[id][..len], offset(rest)?)?,
                     b"dump" => {
                         const HEX: &[u8] = b"0123456789abcdef";

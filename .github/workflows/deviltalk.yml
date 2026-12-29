@@ -27,7 +27,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP/net.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($test in @("pointer", "windows", "tree")) {
+          foreach ($test in @("pointer", "windows", "tree", "history")) {
             rustc +nightly --edition 2021 --test "src/$test.rs" -o "$env:RUNNER_TEMP/$test.exe"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             & "$env:RUNNER_TEMP/$test.exe"

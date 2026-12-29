@@ -15,6 +15,7 @@ const OUT_WIDTH: usize = 27;
 const OUT_FIRST: usize = 17;
 const OUT_LAST: usize = 20;
 
+static HISTORY: Mutex<crate::history::History> = Mutex::new(crate::history::History::new());
 static INPUT: Mutex<([u8; MAX], usize)> = Mutex::new(([0; MAX], 0));
 static OUT_ROW: AtomicUsize = AtomicUsize::new(OUT_FIRST);
 
@@ -96,6 +97,21 @@ pub fn handle_char(c: char) {
     if crate::gui::handle(c) || crate::desktop::handle(c) || crate::input::handle(c) {
         return;
     }
+    if !auth_prompt() && matches!(c,'\u{2191}'|'\u{2193}'|'\t') {
+        if crate::files::private() && !session_active() {
+            let mut g=INPUT.lock();
+            *g=([0;MAX],0);
+            draw_input(&g.0,0);
+            clear_output();
+            out(b"expired: draft cleared",RED);
+            return;
+        }
+        let mut g=INPUT.lock();
+        if c=='\t' { crate::history::complete(&mut g); }
+        else { HISTORY.lock().recall(&mut g, c=='\u{2191}'); }
+        draw_input(&g.0,g.1);
+        return;
+    }
     match c {
         '\n' => {
             let (line, len) = {
@@ -110,6 +126,7 @@ pub fn handle_char(c: char) {
                 crate::input::leave_passphrase();
                 finish_grant(&line[..len]);
             } else {
+                HISTORY.lock().submit((line,len));
                 run(&line[..len]);
             }
         }
@@ -200,6 +217,10 @@ fn run(line: &[u8]) {
             out(b"net wan fshelp leaktest", WHITE);
             out(b"admin: tamper repair forge", GRAY);
             out(b"smaptest overflow: halt", RED);
+        }
+        b"history" => {
+            let h=HISTORY.lock();
+            for entry in h.recent().take(4) { out(entry,WHITE); }
         }
         b"help" => help(),
         b"wan" | b"get" | b"udp" | b"resolve" => crate::wan::command(cmd, arg, operator),
@@ -429,6 +450,7 @@ fn overflow() {
 
 
 fn end_session(reason: u64) {
+    *HISTORY.lock()=crate::history::History::new();
     crate::files::shared();
     crate::wan::disable();
     crate::net::configure(false);
@@ -483,6 +505,7 @@ fn finish_grant(pass: &[u8]) {
         FAILS.store(0, Ordering::Relaxed);
         if login {
             let expiry = crate::interrupts::ticks().saturating_add(SESSION_TICKS);
+            *HISTORY.lock()=crate::history::History::new();
             SESSION_UNTIL.store(expiry, Ordering::Relaxed);
             ANALYST.store(analyst, Ordering::Relaxed);
             // A role transition cannot inherit a previous SECRET grant.
