@@ -124,6 +124,7 @@ def boot(folder, exe, number, optical=False, files=False, network=False):
                            "-display", "none", "-vga", "std", "-nic", "user,model=rtl8139" if network else "none", "-qmp", "stdio", "-no-reboot",
                            "-serial", f"file:serial{number}.log",
                            *medium,
+                           *(["-drive", "format=raw,if=ide,index=3,file=homes.img"] if network else []),
                            *(["-drive", "format=raw,if=ide,index=2,file=files.img"] if files else []),
                            "-drive", "format=raw,if=ide,index=1,file=test.img"],
                           cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

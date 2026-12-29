@@ -7,17 +7,46 @@ pub struct Store {
     pub tree: Tree,
     pub data: [[u8; MAX]; N],
     pub stage: [u8; MAX],
+    pub target: u8,
     generation: Option<u64>,
 }
 
-static STORE: spin::Mutex<Store> = spin::Mutex::new(Store {
-    tree: Tree::new(), data: [[0; MAX]; N], stage: [0; MAX], generation: Some(0),
-});
+use core::sync::atomic::{AtomicUsize, Ordering};
 
-#[cfg(feature = "notes-disk")]
+const fn empty() -> Store {
+    Store { tree: Tree::new(), data: [[0; MAX]; N], stage: [0; MAX], target: 0, generation: None }
+}
+
+static STORES: [spin::Mutex<Store>; 3] = [const { spin::Mutex::new(empty()) }; 3];
+static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+
 pub fn mount() {
-    let mut s = STORE.lock();
-    s.generation = crate::volume::mount(&mut s);
+    for (index, volume) in STORES.iter().enumerate() {
+        let mut s = volume.lock();
+        s.target = index as u8 + 1;
+        #[cfg(feature = "notes-disk")]
+        { s.generation = crate::volume::mount(&mut s); }
+        #[cfg(not(feature = "notes-disk"))]
+        { s.generation = Some(0); }
+    }
+}
+
+pub fn private() -> bool { ACTIVE.load(Ordering::Relaxed) != 0 }
+
+pub fn shared() {
+    ACTIVE.store(0, Ordering::Relaxed);
+}
+
+// Only the console dispatcher calls this after checking the session.
+// Keep even an offline home selected to avoid writing to public storage.
+pub fn select_home(analyst: bool) {
+    let index = if analyst { 2 } else { 1 };
+    ACTIVE.store(index, Ordering::Relaxed);
+    let mut s = STORES[index].lock();
+    s.tree.cwd = 0;
+    if s.generation.is_none() { out(b"home offline", RED); }
+    else if analyst { out(b"analyst home", CYAN); }
+    else { out(b"operator home", CYAN); }
 }
 
 fn split(arg: &[u8]) -> (&[u8], &[u8]) {
@@ -61,13 +90,15 @@ impl Store {
     }
 
     fn run(&mut self, cmd: &[u8], arg: &[u8]) -> Result<()> {
-        let Some(gen) = self.generation else { return Err(b"files offline"); };
+        let Some(_) = self.generation else { return Err(b"files offline"); };
         let (path, rest) = split(arg);
         let t = &self.tree;
         match cmd {
             b"fs" => {
                 out(if cfg!(feature = "notes-disk") { b"files: IDE persistent" } else { b"files: RAM only" }, CYAN);
-                out(&label_num(b"generation ", gen), WHITE);
+                out(match self.target {
+                    2 => b"operator home", 3 => b"analyst home", _ => b"shared files"
+                }, WHITE);
                 out(&label_num(b"free entries ", t.nodes[1..].iter().filter(|n| n.kind == 0).count() as u64), WHITE);
                 out(b"8192 bytes/file | fshelp", GRAY);
             }
@@ -190,5 +221,5 @@ impl Store {
 }
 
 pub fn command(cmd: &[u8], arg: &[u8]) {
-    if let Err(e) = STORE.lock().run(cmd, arg) { out(e, RED); }
+    if let Err(e) = STORES[ACTIVE.load(Ordering::Relaxed)].lock().run(cmd, arg) { out(e, RED); }
 }

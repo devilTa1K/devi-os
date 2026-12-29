@@ -57,14 +57,19 @@ fn transfer(lba: u8, sector: &mut [u8; 512], write: bool) -> Option<()> {
     if lba > 2 || (write && (lba == 0 || !ONLINE.load(Ordering::Relaxed))) {
         return None;
     }
-    pio(false, lba as usize, sector, write)
+    pio(0, lba as usize, sector, write)
 }
 
-pub(super) fn pio(files: bool, lba: usize, sector: &mut [u8; 512], write: bool) -> Option<()> {
+// Targets 0/1 = notes/shared. Targets 2/3 are independent 1 MiB
+// partitions on the secondary slave. Reject cross-partition requests.
+pub(super) fn pio(target: u8, lba: usize, sector: &mut [u8; 512], write: bool) -> Option<()> {
     if lba >= 2048 || (write && lba == 0) { return None; }
+    if target > 3 || (target == 0 && lba > 2) { return None; }
+    let files = target != 0;
+    let lba = if target == 3 { 2048 + lba } else { lba };
     let (base, alt) = if files { (0x170, 0x376) } else { (0x1f0, 0x3f6) };
     put(alt, 2); // polling, no IRQ
-    put(base + 6, if files { 0xe0 } else { 0xf0 });
+    put(base + 6, if target == 1 { 0xe0 } else { 0xf0 });
     settle(alt);
     wait(alt, false)?;
     put(base + 2, 1);

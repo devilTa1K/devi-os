@@ -274,7 +274,8 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
     }
     fs::init();
     #[cfg(feature = "notes-disk")]
-    { services::mount(); files::mount(); }
+    services::mount();
+    files::mount();
 
     video::prepare(&mut mapper, &mut frame_allocator, nx);
     let _ = rtl::prepare(phys_offset, &mut frame_allocator);

@@ -111,7 +111,12 @@ def network(folder):
         for server in (udp, http):
             threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            with boot(folder, "qemu-system-x86_64", 5, network=True) as p:
+            (folder / "files.img").write_bytes(b"DT-FILES-V1-QEMU".ljust(1 << 20, b"\0"))
+            homes = folder / "homes.img"
+            homes.write_bytes(b"DT-ADMIN-V1-QEMU".ljust(1 << 20, b"\0") +
+                              b"DT-STAFF-V1-QEMU".ljust(1 << 20, b"\0"))
+            with boot(folder, "qemu-system-x86_64", 5, files=True, network=True) as p:
+                check(p, "home", "login required for home")
                 check(p, "wan", "RTL8139 off")
                 check(p, "wan on", "operator only")
                 check(p, "login", "enter passphrase")
@@ -126,8 +131,31 @@ def network(folder):
                 check(p, "udp 10.0.2.2 0 bad", "invalid address")
                 check(p, f"udp 10.0.2.2 {udp.server_address[1]} hello", "guest-to-host-ok")
                 check(p, f"get 10.0.2.2 {http.server_address[1]} /test", "http-host-ok")
+                check(p, "home", "operator home")
+                check(p, "put test private", "saved to disk")
+                check(p, "shared", "shared files")
+                check(p, "cat test", "path not found")
+                check(p, "home", "operator home")
+                check(p, "cat test", "private")
                 check(p, "logout", "guest: SECRET revoked")
+                check(p, "cat test", "path not found")
                 check(p, "wan", "RTL8139 off")
+            assert homes.read_bytes()[35*512:35*512+7] == b"private"
+            with boot(folder, "qemu-system-x86_64", 7, files=True, network=True) as p:
+                check(p, "login analyst", "enter passphrase")
+                for digit in password:
+                    keypress(p, digit)
+                expect(p, "*" * len(password), timeout=8)
+                keypress(p, "ret")
+                expect(p, "analyst: 5 minute session", timeout=160)
+                check(p, "home", "analyst home")
+                check(p, "cat test", "path not found")
+                check(p, "put test staff", "saved to disk")
+            image = homes.read_bytes()
+            assert image[35*512:35*512+7] == b"private"
+            start = (1 << 20) + 35*512
+            assert image[start:start+5] == b"staff"
+            print("PASS: persistent separate operator and analyst homes")
         finally:
             udp.shutdown()
             http.shutdown()

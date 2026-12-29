@@ -157,7 +157,12 @@ fn run(line: &[u8]) {
         arg = &arg[1..];
     }
 
+    let was_private = crate::files::private();
     let signed_in = session_active();
+    if was_private && !signed_in {
+        out(b"expired: command cancelled", RED);
+        return;
+    }
     let operator = signed_in && !ANALYST.load(Ordering::Relaxed);
     if cmd == b"export" && !signed_in {
         audit::record(audit::SESSION, 0, 3);
@@ -199,16 +204,19 @@ fn run(line: &[u8]) {
         b"help" => help(),
         b"wan" | b"get" | b"udp" | b"resolve" => crate::wan::command(cmd, arg, operator),
         b"net" => network(arg, operator),
+        b"home" if signed_in => crate::files::select_home(!operator),
+        b"home" => out(b"login required for home", RED),
+        b"shared" => { crate::files::shared(); out(b"shared files", CYAN); }
         b"lsrom" => { ls(); out(b"note1..note6 (shared)", CYAN); }
         b"fshelp" => {
             out(b"ls cd pwd mkdir rmdir stat", WHITE);
             out(b"put append cat touch rm", WHITE);
-            out(b"cp mv hex dump lsrom", WHITE);
+            out(b"cp mv hex dump home shared", WHITE);
             out(b"ls/cat/dump PATH [offset]", GRAY);
         }
-        b"cat" | b"put" | b"rm" if matches!(arg.split(|&c| c == b' ').next(),
+        b"cat" | b"put" | b"rm" if !crate::files::private() && matches!(arg.split(|&c| c == b' ').next(),
             Some([b'n',b'o',b't',b'e',b'1'..=b'6'])) => note_file(cmd, arg),
-        b"cat" if fs::find(arg).is_some() => cat(arg),
+        b"cat" if !crate::files::private() && fs::find(arg).is_some() => cat(arg),
         b"ls" | b"cd" | b"pwd" | b"stat" | b"mkdir" | b"touch" | b"append" | b"cat"
         | b"put" | b"rm" | b"rmdir" | b"cp" | b"mv" | b"fs" | b"hex" | b"dump"
             => crate::files::command(cmd, arg),
@@ -421,6 +429,7 @@ fn overflow() {
 
 
 fn end_session(reason: u64) {
+    crate::files::shared();
     crate::wan::disable();
     crate::net::configure(false);
     ANALYST.store(false, Ordering::Relaxed);
