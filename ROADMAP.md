@@ -21,18 +21,14 @@ A learning and portfolio project, not production-grade.
 - [x] Stage 10b: host-side rule-based explainer (explain-audit.ps1); reads of the secret file are logged
 - [x] Stage 10c: AUDIT_READ capability and a log-read syscall with validated user pointers (ring-3 apps J, K, L)
 
-## In progress
-
 - [x] Ring-3 Rust review tool for recent denied calls, kills, authentication failures and bad pointers
-
-## Next
 
 - [x] Require operator login for tamper, repair, forge and halt demos
 
 ## Known limits
 - The memory of a finished program is reclaimed by the reaper. The kernel heap never shrinks (kernel stacks are pooled), and the thread table keeps one small entry per thread ever started
 - Ring-0 code can rewrite the log and its hash chain in RAM. verify-audit.ps1 catches that only for history the host already received; an attacker can also stop sending, and the serial stream is unsigned
-- The log is a 64-entry RAM ring and is lost on reboot
+- The guest log is a 64-entry RAM ring. The Windows disk launcher archives the previous serial capture
 - The shell runs in ring 0. grant needs a passphrase and diagnostics require operator login
 - SMEP is enabled but has no dedicated test
 - The passphrase hash is built into the kernel image and uses 20,000 SHA-256 rounds, so only a long random passphrase is safe
@@ -45,8 +41,8 @@ A learning and portfolio project, not production-grade.
 - [x] M1b: separately built Rust user programs (flat binary, own crate); run from the shell; SYS_WRITE with validated user pointers
 - [x] M1c: ELF loader (strict validator, segment loader with W^X, per-thread range registry for syscall pointers); rotest and nxtest prove the permissions are enforced
 - [x] M1d: program syscalls (write, exit, read_line) with a kernel-owned keyboard focus; Esc and passphrase mode take priority; every hand-over is audited
-- [ ] M1e: process lifecycle: exit, free memory, run from the shell, ps, kill (implemented, pending QEMU verification)
-- [ ] M1f: manifest capabilities; the audit log records the SHA-256 of each program started (implemented, pending QEMU verification)
+- [x] M1e covers process launch, exit, memory reclamation, listing and termination. QEMU checks ps, kill and the REAP event.
+- [x] M1f records each launched program’s SHA-256 and capability mask. CI compares the viewer’s launch record with its Windows-built ELF and expected permissions.
 - [x] M1g: a small user library and sample programs (echo, calc, notes)
 
 - Build note: run .\build-user.ps1 before cargo run (it creates the program binaries the kernel embeds).
@@ -61,14 +57,14 @@ A learning and portfolio project, not production-grade.
 
 | Area | Implemented scope | Remaining work |
 |---|---|---|
-| Storage | Two labeled QEMU IDE disks, verified writes, alternating metadata and file extents, recovery | General block device queue and dynamic allocation |
-| Files | Shared hierarchical shell filesystem, 63 entries, 8 KiB binary files, six separate note slots | Ring-3 file handles and per-user access rules |
-| Shell | Program launcher, paginated process list, scrolling program output, session and diagnostic commands | History, completion and pipes |
-| IPC | Eight-entry FIFO with separate send and receive capabilities and kernel-supplied sender ID | Private channels, blocking receives and access control per channel |
-| Network | Local echo and opt-in RTL8139 with QEMU NAT, IPv4 default route, DNS A queries, UDP and HTTP/TCP | DHCP, TLS, application sockets and asynchronous polling |
-| Identities | Guest, operator and optional analyst credential, audited login and logout | General user database, process identity and separate home directories |
-| Desktop | QEMU Standard VGA framebuffer, PS/2 pointer, stacking compositor, dock, six built-in windows, keyboard fallback | Isolated GUI clients, alternate resolutions, USB HID and accessibility |
-| Monitoring | Offline rules and optional host-trained transition model, terminal and Tk views | Validation against labeled captures and long-running streaming analysis |
-| Distribution | Local BIOS ISO builder and a disposable QEMU smoke test | Release signing, UEFI and physical hardware support |
+| Storage | V1 fixed extents, optional V2 dynamic copy-on-write extents, checked migration, recovery and two home partitions | General block queue, fragmentation management and larger volumes |
+| Files | 63 entries per tree, up to 32 KiB per V2 file, shared read handles in ring 3, graphical editor | Writable user handles, ownership metadata and discretionary access controls |
+| Shell | Recall, Tab completion, three built-in file filters and foreground control | Process pipelines, scripting and path completion |
+| IPC | Eight-message session queue, directional grants, sender IDs, bounded blocking receive | Multiple named channels and per-channel policies |
+| Network | Opt-in RTL8139, asynchronous IPv4 requests, DNS, DHCP per request, UDP, HTTP and graphical text preview | Native TLS, certificate validation, long-lived lease renewal and application sockets |
+| Identities | Guest, operator and optional analyst, distinct home volumes, login-bound messaging | Account database, registration, stronger credential storage and general process identity |
+| Desktop | Nine windows, file editing, process list, pointer controls, low-detail mode, prioritized input | Isolated GUI clients, notifications, display modes, USB HID and accessibility |
+| Monitoring | Archived host serial captures, incremental chain checking, optional host-trained transition model | Authenticated remote storage and validation against labeled incident captures |
+| Distribution | Local BIOS ISO builder and QEMU smoke tests | Release signing, UEFI, installer and physical hardware support |
 
 See [TESTING.md](TESTING.md) for the Windows runbook. A checked implementation item is not a production security guarantee.

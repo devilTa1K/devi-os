@@ -14,9 +14,54 @@ if (!(Test-Path .\src\auth_config.rs)) { .\setup-auth.ps1 }
 .\run-disk.ps1
 ```
 
-## Shared filesystem
+## Try the new desktop
 
-The launcher opens two dedicated 1 MiB raw images. It creates missing files and refuses unexpected sizes or labels. Use one QEMU instance at a time and keep backups with QEMU closed. Never attach a physical drive. Type `disk` for the six legacy notes in `deviltalk-notes.img` and `fs` for the separate directory tree in `deviltalk-files.img`. Expect `files: IDE persistent`. A disk build with a missing or invalid files volume reports `files offline`. Preserve the image for inspection if this happens.
+After your first setup, close any running VM and use PowerShell in the checkout.
+
+```powershell
+git switch deviltalk/m1-process-audit
+git pull --ff-only origin deviltalk/m1-process-audit
+.\run-disk.ps1 -Network -LargeFiles
+```
+
+Both switches are optional. Omitting `-Network` leaves the virtual adapter disconnected. Omitting `-LargeFiles` opens the original V1 shared disk. To prepare the disk files without compiling or booting, add `-PrepareOnly`.
+
+At the shell type `desk`. The dock opens nine windows. Right-click anywhere for Workspace. Press Esc to focus Terminal. The scheduler uses roughly 3.4 ms turns and gives a waiting input event the next turn without resetting the normal rotation. Ordinary terminal typing redraws the input row. From Workspace use F for Files, P for Settings and W for Web.
+
+| What to try | Expected result |
+|---|---|
+| Files → New file → type `demo` → Enter | The editor opens an empty shared file. Type text and click Save or press Tab. Use Back to return to the root. Run `cat /demo` in Terminal. |
+| Files → New folder | Enter a name to create and enter a directory. Use Up to go to its parent. Each page shows nine entries. Keys 1–9 open an entry, N creates a file and D creates a folder. |
+| Edit an existing file | Left, Right and End move the caret. Enter inserts a newline. A modified file must be saved or explicitly discarded. A newer filesystem generation blocks a stale save. The editor supports printable ASCII and line feeds. Use `dump` for binary files. |
+| Settings | Toggle the plain background, double pointer speed or a bright yellow cursor. Changes last for this boot. Try the plain background first on slower laptops. |
+| System → Processes | See live IDs, applications and capability masks. Click Next or First to page. Use `kill ID` in Terminal only for a process you intend to stop. |
+| Web | Sign in as operator, enable `wan on` and use the HTTP test below. The reader displays bounded text and runs no scripts. |
+
+## Storage choices and account boundaries
+
+The launcher creates dedicated QEMU images. Close QEMU before copying or backing them up. Never attach a physical disk. Use only one instance at a time.
+
+| Disk | Access and limits |
+|---|---|
+| `deviltalk-notes.img` | Six original shared note slots. Both the desktop and the notes app use these. |
+| `deviltalk-files.img` | Default shared directory tree with 63 entries, up to 8 KiB per file. |
+| `deviltalk-files-v2.img` | Optional shared directory tree with 63 entries, up to 32 KiB per file. |
+| `deviltalk-homes.img` | Two independent 1 MiB partitions, one for each signed-in role. Each uses V1 limits. |
+
+The first `-LargeFiles` launch copies the newest committed tree from a clean V1 image when one exists. The importer checks both committed snapshots, validates paths and hashes and publishes a new file via a hard link. It refuses an invalid source or an existing destination. If no V1 image exists the launcher creates a blank V2 volume. Use a local filesystem that supports hard links such as NTFS. **V1 and V2 diverge after the copy.** Use the same switch on later boots to see your new work. Never remove the original to fix a migration error.
+
+Type `fs` to check the current volume and its limit. Type `login`, enter your passphrase, then type `home` to enter your role's volume. Try `put test private`, `shared`, `cat test`, `home`, `cat test` and `logout`. Use an unused test filename. Guests cannot select a home. The home selector stays on a failed home instead of redirecting writes into shared storage. On expiry, the next private command is cancelled.
+
+The Files window and `run view` always use shared storage. The notes application always uses shared slots. In a home, bare file names such as `note1` are ordinary home paths. The host can read raw images. Homes are separated by console policy and are unencrypted. Anyone with host access or a rebuilt credential configuration could read them. Keep secrets out of test images.
+
+## Shell and application checks
+
+- Press Up and Down to recall recent commands and restore a draft. Tab completes command prefixes. `history` shows the four most recent entries. The 12-entry memory only stores recognized commands without arguments and clears on account transitions.
+- Try `cat /demo | upper`, `cat /demo | lower` and `cat /demo | count`. The first two transform a preview. Count reports the full byte length. These are bounded built-in filters. Arbitrary process pipelines and scripts remain future work.
+- Type `run view`, enter an absolute path such as `/demo` and press Enter again to advance 64 bytes. Type `quit` to exit. A change to the shared volume invalidates the read handle. Only programs with SHARED_READ can obtain one. System calls 13, 14 and 15 open, read and close it.
+- Type `run recv`, then `run send` and enter a message within about 12 seconds. The eight-message queue resets on login and logout. A receiver sleeps without holding the queue lock. A process from a prior session cannot use the new channel.
+
+## Shared filesystem
 
 Try these commands in the console or the desktop Terminal.
 
@@ -37,8 +82,8 @@ Reboot and try `cat /projects/readme` and `cat /saved`. Both should print `hello
 
 - `fshelp` lists commands. Names are case sensitive, 1–24 ASCII letters, digits, dots, underscores or hyphens. Paths support `/`, `.` and `..`. Shell input is limited to 64 characters per command.
 - `ls . 4` skips four entries. `cat file 108`, `dump file 36` and `pwd 108` skip bytes. `put` replaces data, `append` adds text and `hex` appends hexadecimal byte pairs. Use `dump` to see nonprintable bytes.
-- The tree allows 63 entries total, each file up to 8192 bytes. The console shares these across sessions. Ring-3 applications still use the existing APIs. `lsrom` lists built-in files. Use explicit paths like `./note1` or `./readme.txt` for names that otherwise invoke the legacy shell commands.
-- Disk mode uses the secondary IDE master. Sector 0 holds the label, 1–2 hold the generation headers, 3–18 hold two inode tables and 19–2034 hold two extents per inode. The guest flushes and verifies new data and metadata before publishing the header. Boot selects the newest intact generation. The checksums detect corruption but cannot authenticate a disk. Deleting files does not securely erase their contents.
+- The shared tree is visible across sessions. `lsrom` lists built-in files. Use explicit paths like `./note1` or `./readme.txt` for names that otherwise invoke the legacy shell commands.
+- Disk mode uses the secondary IDE master. Sector 0 holds the label, 1–2 hold the generation headers, 3–18 hold two inode tables and 19–2034 hold two extents per inode on V1. V2 finds a contiguous free run in sectors 19–2047 without overwriting the current generation. It needs scratch space for the full replacement. Fragmentation can prevent a write even if the total free space looks sufficient. The guest flushes and verifies new data and metadata before publishing the header. Boot selects the newest intact generation. The checksums detect corruption but cannot authenticate a disk. Deleting files does not securely erase their contents.
 
 For a disposable session, run `.\build-user.ps1` followed by `cargo run`. In this mode notes and files disappear on reboot. QEMU replaces serial.log at startup, so save useful captures before rebooting.
 
@@ -63,7 +108,9 @@ wan off
 logout
 ```
 
-Look for HTTP status 200, the text and increasing packet counters. Stop the host server with Ctrl+C. The guest uses fixed IPv4 10.0.2.15/24, gateway and host alias 10.0.2.2, and DNS proxy 10.0.2.3. Use `resolve HOST` for a DNS A lookup, `get HOST [PORT] [/path]` for an HTTP/1.0 preview and `udp HOST PORT MESSAGE` for one request and reply. Each request occupies the shell for up to about eight seconds. HTTP reads up to 4096 bytes including headers and displays up to 81 body bytes. There is no TLS, redirect handling, DHCP, inbound server or user-program socket API. The separate `net local` test stays inside the kernel.
+Look for HTTP status 200, the text and increasing packet counters. The default guest configuration uses fixed IPv4 10.0.2.15/24, gateway and host alias 10.0.2.2, and DNS proxy 10.0.2.3. Use `resolve HOST` for a DNS A lookup, `get HOST [PORT] [/path]` for an HTTP/1.0 preview and `udp HOST PORT MESSAGE` for one request and reply. Requests run on the executor with an approximately eight-second deadline. Only one can run at a time. Type `reply` to inspect a pending request or the last terminal result after another command. Use `dhcp` for dynamic addressing. A successful DHCP command switches subsequent requests to acquiring a fresh lease. `wan on` selects static configuration again. `wan off` cancels pending traffic.
+
+Before stopping the test server, enable `wan on`, open `desk`, select Web and enter `10.0.2.2 8080 /test.txt`. Press Enter or Go. Use separate spaces for the host, numeric port and path. HTTP reads at most 4096 bytes including headers. The terminal previews 81 body bytes. Web offers four pages of 64 × 16 characters, omits markup and suppresses simple script and style blocks. There is no HTTPS, redirect handling, cookie store, form submission, active content or general application socket API. Stop the test server with Ctrl+C when done. The separate `net local` test stays inside the kernel.
 
 Logout or an expired session disables further external requests. File commits and network results record event codes in the audit chain without filenames or payloads. The general files and notes are shared. Keep private data out of both.
 
@@ -89,13 +136,13 @@ Wait for the shell to become ready. Enter one command at a time. When an applica
 | `logout` | Return to guest, drop SECRET and disable both network paths. |
 | `leaktest` | On a fresh boot after tick 2700, with no interactive programs, exercise 40 exit and fault cycles. This uses thread IDs. |
 
-The guest, analyst and operator share one console, six note slots and a mailbox. Never put secrets there. Clearing a note does not securely erase the old disk copy. The built-in `notes.txt` demo is separate from `note1` through `note6`.
+The guest, analyst and operator share one console and six note slots. Mailboxes are session scoped. Never put secrets there. Clearing a note does not securely erase the old disk copy. The built-in `notes.txt` demo is separate from `note1` through `note6`.
 
 ## Graphical desktop
 
 Launch with `.\run-disk.ps1` or the regular `cargo run` command. Both use QEMU Standard VGA. For a manual QEMU invocation, use `-machine pc -vga std -smp 1` with the default PS/2 devices. If QEMU captures the mouse, use its input-release shortcut shown in the window title. Do not add a USB tablet to this configuration.
 
-1. At the shell, type `desk`. Look for the workspace menu, top status bar, white pointer and six dock icons. A machine without a supported framebuffer falls back to the text launcher. If mouse initialization fails, the top bar reports keyboard mode.
+1. At the shell, type `desk`. Look for the workspace menu, top status bar, white pointer and nine dock icons. A machine without a supported framebuffer falls back to the text launcher. If mouse initialization fails, the top bar reports keyboard mode.
 2. Left-click **Calculator**, then try `6 * 7 =` with the buttons. C clears the display. The calculator handles a single signed integer operation at a time. Try dividing by zero.
 3. Drag the title bar, pull the bottom-right grip, then try the minimize, maximize/restore and close controls from left to right. Click a dock icon to raise or restore a window. Click the active icon to minimize it. A right-click anywhere brings Workspace forward.
 4. Open **Notes**, select a test slot, type up to 63 printable ASCII characters and press Enter or click Save. Revert reloads the stored version. A dirty note must be saved or reverted before closing or switching slots. Check storage mode in the window. Only disk mode persists between boots.
@@ -105,7 +152,7 @@ From Workspace, System or Audit, use H for Home, T for Terminal, C for Calculato
 
 ### Graphics regression test
 
-After the disk-mode build, close the VM and run `python graphics_smoke.py` from the project root. It boots a temporary copy with a disposable disk, sends QMP relative movement and button events, reads QEMU screen captures, checks window geometry and checks the saved note directly on the temporary disk. PNGs are written to `target/desktop-tests/`. The regular `python smoke.py` test continues to exercise the original text launcher and ISO boot.
+After the disk-mode build, close the VM and run `python graphics_smoke.py` from the project root. It boots a temporary copy with disposable disks, sends QMP relative movement and button events, reads QEMU screen captures, checks window geometry and checks the saved note directly on the temporary disk. PNGs are written to `target/desktop-tests/`. The regular `python smoke.py` test continues to exercise the original text launcher and ISO boot.
 
 ## Optional analyst account
 
@@ -121,9 +168,11 @@ python -m unittest discover -v
 .\explain-audit.ps1
 python check-images.py serial.log
 python monitor.py serial.log --gui
+# Alternative for a live terminal session. Ctrl+C stops it.
+python monitor.py serial.log --follow
 ```
 
-Use the exact binaries that produced the log. The image checker needs at least one shell-launched application. The host monitor requires Tk for its optional GUI. It shows the newest 500 events. Without a baseline, flags are rule-based. To train its transition model, save a separate trusted capture before a new boot.
+The disk launcher archives a nonempty previous serial.log in the ignored audit-captures folder. Keep only the logs you need. The live reader checks appended records, waits for complete lines, and stops on a broken link or detected rotation. It does not re-read earlier bytes. Use the exact binaries that produced the log. The image checker needs at least one shell-launched application. The host monitor requires Tk for its optional GUI. It shows the newest 500 events. Without a baseline, flags are rule-based. To train its transition model, save a separate trusted capture before a new boot.
 
 ```powershell
 Copy-Item serial.log trusted-boot.log

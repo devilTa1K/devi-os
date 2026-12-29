@@ -6,15 +6,19 @@ It is a learning and portfolio project, not production-grade. The focus is on is
 
 Start with [Windows setup and the QEMU checklist](TESTING.md). For a persistent boot, run `.\run-disk.ps1` after first-time authentication setup. Type `desk` at the shell to start the graphical desktop. Use `textdesk` before entering graphics for the legacy text launcher.
 
+Try the [new desktop walkthrough](TESTING.md#try-the-new-desktop). For optional dynamic storage and networking, run `.\run-disk.ps1 -LargeFiles -Network`. The first conversion preserves V1. Later V1 and V2 writes are independent.
+
 ## Desktop
 
 ![QEMU capture of the DevilTalk launcher and dock](docs/workspace.png)
 
-[See System and Terminal running together](docs/windows.png). Both images are unedited QEMU screen captures from the automated graphical test.
+[Files](docs/files.png) · [Settings](docs/settings.png) · [Web](docs/web.png) · [System and Terminal](docs/windows.png)
+
+These unedited QEMU screenshots come from the automated graphical tests.
 
 The QEMU Standard VGA desktop runs at 1024 × 768 with a PS/2 mouse. Right-click for the workspace menu, click the dock to switch windows, drag a title bar to move a window, and pull its lower-right grip to resize it. Press Esc to focus Terminal. See the [desktop walkthrough](TESTING.md#graphical-desktop) for keyboard shortcuts and the QEMU screen test.
 
-The six built-in windows are Workspace, Terminal, Notes, Calculator, System and Audit. These are kernel UI components. Terminal still launches the isolated ring-3 programs with `run <name>`. The graphics driver exposes no user-mode framebuffer. The bitmap font is derived from DejaVu Sans Mono and carries its [own license](FONT-LICENSE.txt).
+The nine built-in windows are Workspace, Terminal, Notes, Calculator, System, Audit, Files, Settings and Web. Files edits shared text. Settings adjusts the background and pointer. Web previews unencrypted HTTP text. System lists live processes. These are kernel UI components. Terminal still launches the isolated ring-3 programs with `run <name>`. The graphics driver exposes no user-mode framebuffer. The bitmap font is derived from DejaVu Sans Mono and carries its [own license](FONT-LICENSE.txt).
 
 ## What works today
 
@@ -41,9 +45,10 @@ The six built-in windows are Workspace, Terminal, Notes, Calculator, System and 
 - ELF validation and segment loading with W^X permissions
 - Line input, exit, foreground keyboard control, process listing and memory reclamation
 - Embedded program manifests and SHA-256 launch measurements
-- Calculator, notes, bounded message queue and ring-3 audit review
-- [Shared directory tree](TESTING.md#shared-filesystem), text and binary files, recovery on reboot and six independent notes
-- [Opt-in QEMU networking](TESTING.md#external-networking) with an RTL8139 driver, smoltcp IPv4, DNS, UDP and HTTP over TCP
+- 15 programs including a calculator, notes, a read-only ring-3 file viewer and audit review
+- Session-scoped IPC with bounded waits, command history, Tab completion and file filters
+- [Shared directory tree](TESTING.md#shared-filesystem), text and binary files, recovery on reboot, optional 32 KiB files and private role volumes
+- [Opt-in QEMU networking](TESTING.md#external-networking) with an RTL8139 driver, asynchronous smoltcp IPv4, DHCP, DNS, UDP and HTTP over TCP
 - Guest, optional analyst and operator sessions, plus a local IPv4/UDP echo test
 - Graphical desktop, text fallback, host audit monitor and experimental BIOS ISO builder
 
@@ -75,8 +80,8 @@ This is a learning project and has real limitations, listed honestly in the road
 
 - The reaper recycles process frames and stacks, but each thread consumes one of 250 IDs until reboot
 - Ring-0 code can rewrite the log and its hash chain in RAM; the host verifier only catches that for history it already received
-- The log is a 64-entry RAM ring and is lost on reboot
-- The shell runs in ring 0. Operator diagnostics can deliberately corrupt logs or halt the guest. Notes and messages are shared.
+- The 64-entry RAM log resets on reboot. The disk launcher archives prior serial output on the host
+- The shell runs in ring 0. Operator diagnostics can deliberately corrupt logs or halt the guest. Notes and the graphical file editor are shared. Home disks are unencrypted.
 
 ## Check processes and launches
 
@@ -88,7 +93,7 @@ The manifest in `src/programs.rs` supplies capabilities. The launcher checks the
 
 ## Next steps
 
-Further work includes thread ID reuse, per-user file access, application file handles, TLS and isolated graphical clients. See [ROADMAP.md](ROADMAP.md).
+Further work includes thread ID reuse, general account registration, writable application file handles, TLS and isolated graphical clients. See [ROADMAP.md](ROADMAP.md).
 
 ## Contributing
 
