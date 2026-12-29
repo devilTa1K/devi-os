@@ -5,8 +5,10 @@ pub const NOTES:usize=2;
 pub const CALC:usize=3;
 pub const SYSTEM:usize=4;
 pub const AUDIT:usize=5;
-pub const COUNT:usize=6;
-pub const DOCK:i32=278;
+pub const FILES:usize=6;
+pub const SETTINGS:usize=7;
+pub const COUNT:usize=8;
+pub const DOCK:i32=200;
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub struct Rect {pub x:i32,pub y:i32,pub w:i32,pub h:i32}
 impl Rect {
@@ -20,6 +22,7 @@ pub const DEFAULT:[Rect;COUNT]=[
     Rect::new(232,166,560,384), Rect::new(96,87,832,526),
     Rect::new(130,147,610,328), Rect::new(566,116,326,424),
     Rect::new(100,98,436,356), Rect::new(425,184,474,390),
+    Rect::new(192,112,640,480), Rect::new(250,140,524,382),
 ];
 
 #[derive(Clone,Copy)]
@@ -40,7 +43,7 @@ impl Windows {
         let mut items=[Window{size:DEFAULT[0],max:false,open:false,hidden:false};COUNT];
         let mut i=0;
         while i<COUNT { items[i].size=DEFAULT[i]; i+=1; }
-        Self{items,order:[5,4,3,2,1,0],drag:None}
+        Self{items,order:[7,6,5,4,3,2,1,0],drag:None}
     }
     pub fn focus(&self)->Option<usize> {
         self.order.iter().rev().copied().find(|&i| self.items[i].visible())

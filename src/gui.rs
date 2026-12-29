@@ -9,10 +9,12 @@ const MUTED:Color=0xa4b6cc;
 const SURFACE:Color=0x121e30;
 const PANEL:Color=0x203047;
 const MINT:Color=0x62eed3;
-const ACCENT:[Color;COUNT]=[MINT,0x89bbff,0xffcd75,0xff907d,0xb4a1ff,0x67dfaf];
-const NAME:[&[u8];COUNT]=[b"Workspace",b"Terminal",b"Notes",b"Calculator",b"System",b"Audit"];
+const ACCENT:[Color;COUNT]=[MINT,0x89bbff,0xffcd75,0xff907d,0xb4a1ff,0x67dfaf,0xf7bb67,0x90dfed];
+const NAME:[&[u8];COUNT]=[b"Workspace",b"Terminal",b"Notes",b"Calculator",b"System",b"Audit",b"Files",b"Settings"];
 const KEYS:&[u8;18]=b"C%</789*456-123+0=";
 static FRAME:Mutex<Canvas>=Mutex::new(Canvas([0;W*H]));
+use crate::files::browser::Browser;
+static BROWSER:Mutex<Browser>=Mutex::new(Browser::new());
 static UI:Mutex<Ui>=Mutex::new(Ui::new());
 
 fn wallpaper(c:&mut Canvas) {
@@ -76,6 +78,16 @@ fn icon(c:&mut Canvas,id:usize,x:i32,y:i32) {
         SYSTEM => for (i,h) in [9,18,13,24].iter().enumerate() {
             c.round(x+9+i as i32*7,y+33-*h,4,*h,2,dark);
         },
+        FILES => {
+            c.round(x+7,y+10,14,9,3,dark);
+            c.round(x+7,y+14,28,18,3,dark);
+            c.fill(x+10,y+18,22,2,col);
+        }
+        SETTINGS => for (i,dx) in [12,26,17].iter().enumerate() {
+            let v=y+12+i as i32*9;
+            c.fill(x+8,v,26,2,dark);
+            c.round(x+*dx,v-3,7,8,3,dark);
+        },
         _ => {
             c.round(x+9,y+9,24,21,6,dark);
             for i in 0..6 { c.fill(x+11+i*2,y+29+i,20-i*4,1,dark); }
@@ -86,13 +98,14 @@ fn icon(c:&mut Canvas,id:usize,x:i32,y:i32) {
 
 struct Ui {
     windows:Windows,
+    plain:bool, fast:bool, bright:bool, tasks:bool, first:usize,
     x:i32, y:i32, buttons:u8,
     slot:u8, note:[u8;64], len:usize, dirty:bool, notice:&'static [u8],
     expression:[u8;28], count:usize, result:bool, error:bool,
 }
 impl Ui {
     const fn new()->Self {
-        Self{windows:Windows::new(),x:512,y:384,buttons:0,slot:0,note:[0;64],len:0,
+        Self{windows:Windows::new(),plain:false,fast:false,bright:false,tasks:false,first:0,x:512,y:384,buttons:0,slot:0,note:[0;64],len:0,
             dirty:false,notice:b"",expression:[0;28],count:0,result:false,error:false}
     }
 
@@ -159,6 +172,8 @@ impl Ui {
         }
         match self.windows.focus() {
             Some(TERM)=>return false,
+            Some(FILES)=>BROWSER.lock().key(c),
+            Some(SETTINGS) if matches!(c,'1'..='3')=>self.setting(c as usize-'1' as usize),
             Some(CALC) if c.is_ascii()=>self.calc(c as u8),
             Some(NOTES)=>match c {
                 '\n'=>self.save(),
@@ -172,10 +187,20 @@ impl Ui {
             _=>match c.to_ascii_lowercase() {
                 '1'|'h'=>self.launch(HOME), '2'|'s'=>self.launch(SYSTEM),
                 '3'|'a'=>self.launch(AUDIT), 'c'=>self.launch(CALC),
+                'f'=>self.launch(FILES),'p'=>self.launch(SETTINGS),
                 't'=>self.launch(TERM), 'n'=>self.launch(NOTES), _=>{}
             }
         }
         true
+    }
+
+    fn setting(&mut self,i:usize) {
+        match i {
+            0=>self.plain=!self.plain,
+            1=>self.fast=!self.fast,
+            2=>self.bright=!self.bright,
+            _=>{}
+        }
     }
 
     fn press(&mut self) {
@@ -193,6 +218,7 @@ impl Ui {
         if v<40 {
             let win=&mut self.windows.items[id];
             if u>=r.w-37 {
+                if id==FILES && !BROWSER.lock().close() {return;}
                 if id==NOTES && self.dirty { self.notice=b"Save or revert first"; return; }
                 win.open=false;
             } else if u>=r.w-70 {win.max=!win.max;}
@@ -203,12 +229,22 @@ impl Ui {
         if u>=r.w-21 && v>=r.h-21 { self.windows.begin(id,x,y,true); return; }
         let (u,v)=(u-(r.w-DEFAULT[id].w)/2,v-(r.h-DEFAULT[id].h)/2);
         match id {
+            FILES=>BROWSER.lock().press(u,v),
+            SETTINGS=>{
+                for i in 0..3 {
+                    if Rect::new(22,84+i*72,480,58).has(u,v) {self.setting(i as usize);}
+                }
+            }
+            SYSTEM=>{
+                if Rect::new(255,306,155,37).has(u,v) {self.tasks=!self.tasks; self.first=0;}
+                if self.tasks && Rect::new(24,306,115,37).has(u,v) {
+                    self.first=crate::scheduler::process_page(self.first)[3].map_or(0,|v|v.0);
+                }
+            }
             HOME=>{
                 for i in 0..6 {
                     if tile(i).has(u,v) {
-                        if i==5 {
-                            self.windows.items[HOME].hidden=true;
-                        } else { self.launch(i+1); }
+                        self.launch(i+1);
                         break;
                     }
                 }
@@ -234,8 +270,9 @@ impl Ui {
     }
 
     fn event(&mut self,e:Motion)->bool {
-        self.x=(self.x+e.dx).clamp(0,W as i32-1);
-        self.y=(self.y+e.dy).clamp(0,H as i32-1);
+        let speed=if self.fast {2} else {1};
+        self.x=(self.x+e.dx*speed).clamp(0,W as i32-1);
+        self.y=(self.y+e.dy*speed).clamp(0,H as i32-1);
         let changed=e.buttons^self.buttons;
         self.buttons=e.buttons;
         if crate::shell::auth_prompt() {
@@ -308,14 +345,29 @@ impl Ui {
                     let t=tile(i);
                     let (u,v)=(x+t.x,y+t.y);
                     c.round(u,v,t.w,t.h,12,PANEL);
-                    if i==5 {
-                        c.line(u+68,v+39,u+82,v+53,MINT);
-                        c.line(u+82,v+53,u+96,v+39,MINT);
-                    } else { icon(c,i+1,u+61,v+21); }
-                    let label: &[u8] = if i==5 { &b"Hide menu"[..] } else {NAME[i+1]};
+                    icon(c,i+1,u+61,v+21);
+                    let label=NAME[i+1];
                     c.text(u+82-label.len() as i32*5,v+77,label,INK);
                 }
-                c.text(x+23,y+349,b"Right-click: menu     Esc: terminal",MUTED);
+                c.text(x+23,y+349,b"Right-click: menu   Esc: terminal   P: settings",MUTED);
+            }
+            FILES=>BROWSER.lock().draw(c,x,y),
+            SETTINGS=>{
+                c.text(x+24,y+53,b"DESKTOP    /    CURRENT BOOT",MUTED);
+                for (i,(label,enabled)) in [
+                    (&b"Low-detail background"[..],self.plain),
+                    (b"Double pointer speed",self.fast),
+                    (b"Bright yellow pointer",self.bright)
+                ].iter().enumerate() {
+                    let v=y+84+i as i32*72;
+                    c.round(x+22,v,480,58,11,PANEL);
+                    c.number(x+38,v+19,i as u64+1,MUTED);
+                    c.text(x+71,v+19,label,INK);
+                    c.round(x+418,v+14,64,30,14,if *enabled {MINT} else {0x44516a});
+                    c.round(x+if *enabled {454} else {422},v+18,22,22,10,SURFACE);
+                }
+                c.text(x+25,y+312,b"Click a row or use 1, 2, 3 to toggle.",MUTED);
+                c.text(x+25,y+340,b"1024 x 768    PS/2    QEMU Standard VGA",MUTED);
             }
             TERM=>terminal(c,x,y),
             CALC=>{
@@ -355,6 +407,22 @@ impl Ui {
                 c.round(x+468,y+255,116,40,8,ACCENT[NOTES]);
                 c.text(x+506,y+266,b"Save",SURFACE);
             }
+            SYSTEM if self.tasks=>{
+                c.text(x+25,y+60,b"TID      PROGRAM        CAP MASK",MUTED);
+                let page=crate::scheduler::process_page(self.first);
+                for (i,&(id,p,mask)) in page[..3].iter().flatten().enumerate() {
+                    let v=y+99+i as i32*52;
+                    let name=crate::programs::PROGRAMS.get(p as usize).map_or(&b"boot"[..],|p|p.name);
+                    c.round(x+22,v,388,42,8,PANEL);
+                    c.number(x+30,v+12,id as u64,MINT);
+                    c.text(x+114,v+12,name,INK);
+                    c.number(x+266,v+12,mask as u64,INK);
+                }
+                c.round(x+24,y+306,115,37,7,PANEL);
+                c.text(x+46,y+315,if page[3].is_some() {b"Next"} else {b"First"},INK);
+                c.round(x+255,y+306,155,37,7,PANEL);
+                c.text(x+281,y+315,b"Overview",MINT);
+            }
             SYSTEM=>{
                 let (total,live)=crate::scheduler::thread_stats();
                 for (k,(label,value)) in [
@@ -368,7 +436,9 @@ impl Ui {
                     c.fill(x+25,v+30,385,1,PANEL);
                 }
                 c.text(x+26,y+291,crate::services::status(),MINT);
-                c.text(x+26,y+319,b"1024 x 768    XRGB    QEMU VGA",MUTED);
+                c.text(x+26,y+319,b"1024 x 768    XRGB",MUTED);
+                c.round(x+255,y+306,155,37,7,PANEL);
+                c.text(x+278,y+315,b"Processes",MINT);
             }
             _=>{
                 c.text(x+24,y+53,b"RECENT EVENTS                    NEWEST",MUTED);
@@ -385,7 +455,7 @@ impl Ui {
     }
 
     fn draw(&self,c:&mut Canvas) {
-        wallpaper(c);
+        if self.plain { c.fill(0,0,1024,768,0x132338); } else { wallpaper(c); }
         c.fill(0,0,1024,36,0x09121f);
         c.line(18,10,26,24,MINT); c.line(26,24,34,10,MINT);
         c.line(23,10,29,19,INK);
@@ -400,8 +470,8 @@ impl Ui {
         for &id in &self.windows.order {
             if self.windows.items[id].visible() {self.window(c,id);}
         }
-        c.round(DOCK-8,691,484,71,20,0x32435a);
-        c.round(DOCK-7,692,482,69,19,0x111c2d);
+        c.round(DOCK-8,691,640,71,20,0x32435a);
+        c.round(DOCK-7,692,638,69,19,0x111c2d);
         for id in 0..COUNT {
             let x=DOCK+id as i32*78;
             if self.windows.focus()==Some(id) { c.round(x+7,697,64,56,13,0x31435d); }
@@ -443,7 +513,7 @@ impl Ui {
                 let body=j<20 && i<=edge && (j<14 || i<20-j);
                 let tail=j>=13 && j<23 && i>=(j-13)/2+5 && i<=(j-13)/2+9;
                 if body || tail {
-                    c.0[o+i]=if i==0 || i==edge || j==0 || j==22 {0x06101b} else {0xffffff};
+                    c.0[o+i]=if i==0 || i==edge || j==0 || j==22 {0x06101b} else if self.bright {0xffec55} else {0xffffff};
                 }
             }
         }

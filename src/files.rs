@@ -1,4 +1,6 @@
 //! Shared console filesystem. Ring-3 note and protected ROM handles are separate.
+#[path = "browser.rs"]
+pub mod browser;
 use crate::tree::*;
 use crate::{audit, shell::{label_num, out}, WHITE, GRAY, CYAN, RED};
 use sha2::{Digest, Sha256};
@@ -85,7 +87,6 @@ impl Store {
         if let Some(len) = size { self.data[id][..len].copy_from_slice(&self.stage[..len]); }
         self.generation = Some(next);
         audit::record(audit::VOLUME, 0, next);
-        out(if cfg!(feature = "notes-disk") { b"saved to disk" } else { b"saved in RAM" }, CYAN);
         Ok(())
     }
 
@@ -221,5 +222,12 @@ impl Store {
 }
 
 pub fn command(cmd: &[u8], arg: &[u8]) {
-    if let Err(e) = STORES[ACTIVE.load(Ordering::Relaxed)].lock().run(cmd, arg) { out(e, RED); }
+    let mut store=STORES[ACTIVE.load(Ordering::Relaxed)].lock();
+    let before=store.generation;
+    match store.run(cmd, arg) {
+        Err(e)=>out(e,RED),
+        Ok(()) if before!=store.generation =>
+            out(if cfg!(feature = "notes-disk") { b"saved to disk" } else { b"saved in RAM" }, CYAN),
+        _=>{}
+    }
 }

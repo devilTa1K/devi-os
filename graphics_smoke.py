@@ -130,7 +130,9 @@ def smoke(exe):
         (folder / "boot.bin").write_bytes(BOOT.read_bytes())
         disk = folder / "test.img"
         disk.write_bytes(TAG.ljust(1024 * 1024, b"\0"))
-        with boot(folder, exe, "GUI") as p:
+        files = folder / "files.img"
+        files.write_bytes(b"DT-FILES-V1-QEMU".ljust(1 << 20, b"\0"))
+        with boot(folder, exe, "GUI", files=True) as p:
             enter(p, "desk")
             screen = Desktop(p, folder)
             screen.at(254, 186, MINT)
@@ -152,12 +154,12 @@ def smoke(exe):
             screen.at(428, 108, SALMON)
             screen.click(705, 108)
             screen.at(254, 186, MINT)
-            screen.click(550, 723)
+            screen.click(472, 723)
             screen.at(428, 108, SALMON)
             screen.click(770, 108)
             screen.at(254, 186, MINT)
             print("PASS: drag, resize, maximize, restore, minimize, dock, close")
-            screen.click(473, 723)
+            screen.click(395, 723)
             screen.at(152, 167, GOLD)
             for key in "mouse":
                 keypress(p, key)
@@ -183,8 +185,28 @@ def smoke(exe):
                 samples.append(round(1000*(time.monotonic()-start)))
                 time.sleep(.05)
             print("PASS: terminal key to visible update in ms", samples)
-            screen.click(629, 723)
+            screen.click(551, 723)
             save_png(screen.at(122, 118, 0xB4A1FF), "windows")
+            screen.click(420, 423)
+            screen.at(135, 207, 0x203047)
+            screen.click(707, 723)
+            screen.at(214, 132, 0xF7BB67)
+            screen.click(358, 184)
+            for ch in "demo":
+                keypress(p, ch)
+            keypress(p, "ret")
+            screen.at(222, 241, 0x09121F)
+            for ch in "hello":
+                keypress(p, ch)
+            screen.click(263, 183)
+            screen.wait("editor saved", lambda f: files.read_bytes()[19*512:19*512+5] == b"hello")
+            save_png(screen.grab(), "files")
+            screen.click(785, 723)
+            screen.at(272, 160, 0x90DFED)
+            screen.click(358, 254)
+            screen.at(5, 500, 0x132338)
+            save_png(screen.grab(), "settings")
+            print("PASS: process list, file editor write and low-detail mode")
         block = snapshot(disk.read_bytes()[1024:1536], 2)
         assert block and block[1][0] == b"mouse", block
         print("PASS: note typed and saved to disk, right-click, Esc, system window")
