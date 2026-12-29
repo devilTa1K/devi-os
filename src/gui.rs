@@ -265,14 +265,16 @@ fn button(i:usize)->Rect {
 
 fn terminal(c:&mut Canvas,x:i32,y:i32) {
     c.fill(x+12,y+46,808,458,0x080f1c);
-    for row in 0..25 {
-        for column in 0..80 {
-            let [mut ch,fg]=video::cell(row*80+column);
-            if ch==b' ' || ch==0 {continue;}
-            ch=match ch { 0xcd=>b'-',0xba=>b'|',128..=255=>b'+', _=>ch };
-            let col=match fg&15 {12=>0xff837e,11=>MINT,10=>0x90e59c,15=>INK,_=>MUTED};
-            c.text(x+16+column as i32*10,y+50+row as i32*18,&[ch],col);
-        }
+    for row in 0..25 { terminal_row(c,x,y,row); }
+}
+
+fn terminal_row(c:&mut Canvas,x:i32,y:i32,row:usize) {
+    for column in 0..80 {
+        let [mut ch,fg]=video::cell(row*80+column);
+        if ch==b' ' || ch==0 {continue;}
+        ch=match ch { 0xcd=>b'-',0xba=>b'|',128..=255=>b'+', _=>ch };
+        let col=match fg&15 {12=>0xff837e,11=>MINT,10=>0x90e59c,15=>INK,_=>MUTED};
+        c.text(x+16+column as i32*10,y+50+row as i32*18,&[ch],col);
     }
 }
 
@@ -410,13 +412,23 @@ impl Ui {
         }
     }
 
-    fn present(&self,full:bool,old:(i32,i32)) {
+    fn present(&self,full:bool,input:bool,old:(i32,i32)) {
         let mut c=FRAME.lock();
         if full {
             self.draw(&mut c);
             video::present(&c.0,0,0,W,H);
         } else {
             video::present(&c.0,old.0 as usize,old.1 as usize,18,24);
+            if input && self.windows.focus()==Some(TERM) {
+                // Only patch the frontmost window. Match the centering used by window().
+                let r=self.windows.items[TERM].bounds();
+                let x=r.x+(r.w-DEFAULT[TERM].w)/2;
+                let y=r.y+(r.h-DEFAULT[TERM].h)/2;
+                let top=y+50+crate::INPUT_ROW as i32*18;
+                c.fill(x+16,top,800,18,0x080f1c);
+                terminal_row(&mut c,x,y,crate::INPUT_ROW);
+                video::present(&c.0,(x+16) as usize,top as usize,800,18);
+            }
         }
         // Restore backing pixels after presenting the pointer so no trail remains.
         let (x,y)=(self.x as usize,self.y as usize);
@@ -447,28 +459,36 @@ pub fn open() {
     if !video::start() {crate::desktop::open(); return;}
     let mut ui=UI.lock();
     ui.launch(HOME);
-    ui.present(true,(0,0));
+    ui.present(true,false,(0,0));
 }
 
 pub fn handle(c:char)->bool {
     if !video::active() {return false;}
     let mut ui=UI.lock();
-    if crate::shell::auth_prompt() {ui.launch(TERM);return false;}
+    if crate::shell::auth_prompt() {
+        ui.launch(TERM);
+        crate::mouse::redraw();
+        return false;
+    }
+    if ui.windows.focus()==Some(TERM) && (c.is_ascii_graphic() || c==' ' || c=='\u{8}') {
+        crate::mouse::redraw_input();
+        return false;
+    }
     let consumed=ui.key(c);
     crate::mouse::redraw();
     consumed
 }
 
-pub fn poll(queue:&ArrayQueue<Motion>,refresh:bool) {
+pub fn poll(queue:&ArrayQueue<Motion>,refresh:u8) {
     if !video::active() {return;}
     let mut ui=UI.lock();
     let old=(ui.x,ui.y);
-    let mut full=refresh;
+    let mut full=refresh==2;
     for _ in 0..128 {
         let Some(e)=queue.pop() else {break;};
         full|=ui.event(e);
     }
-    if full || old!=(ui.x,ui.y) {
-        ui.present(full,old);
+    if full || refresh!=0 || old!=(ui.x,ui.y) {
+        ui.present(full,refresh==1,old);
     }
 }

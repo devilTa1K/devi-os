@@ -167,6 +167,22 @@ def smoke(exe):
             screen.at(254, 186, MINT)
             keypress(p, "esc")
             screen.at(118, 107, 0x89BBFF)
+            # Time QMP key submission to visible changes in Terminal row 22.
+            # Include screenshot overhead and avoid treating this as host FPS.
+            def input_pixels(frame):
+                return b"".join(frame[(y*W+152)*3:(y*W+222)*3] for y in range(533,551))
+            samples = []
+            for key in ["l", "o", "g", "backspace", "backspace", "backspace"]:
+                before = input_pixels(screen.grab())
+                start = time.monotonic()
+                request(p, "send-key", keys=[{"type": "qcode", "data": key}], **{"hold-time": 25})
+                while input_pixels(screen.grab()) == before:
+                    if time.monotonic() - start > 4:
+                        raise AssertionError("Terminal failed to display " + key)
+                    time.sleep(.01)
+                samples.append(round(1000*(time.monotonic()-start)))
+                time.sleep(.05)
+            print("PASS: terminal key to visible update in ms", samples)
             screen.click(629, 723)
             save_png(screen.at(122, 118, 0xB4A1FF), "windows")
         block = snapshot(disk.read_bytes()[1024:1536], 2)

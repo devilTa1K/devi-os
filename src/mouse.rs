@@ -1,7 +1,7 @@
 //! i8042 auxiliary port, IRQ12. Decode only three bytes in interrupt context.
 //! All window operations and drawing run on the executor.
 use crate::pointer::{Decoder, Motion};
-use core::sync::atomic::{AtomicBool, Ordering::*};
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering::*};
 use crossbeam_queue::ArrayQueue;
 use futures_util::task::AtomicWaker;
 use spin::{Mutex, Once};
@@ -11,11 +11,16 @@ static QUEUE: Once<ArrayQueue<Motion>> = Once::new();
 static DECODER: Mutex<Decoder> = Mutex::new(Decoder::new());
 static WAKER: AtomicWaker = AtomicWaker::new();
 static ENABLED: AtomicBool = AtomicBool::new(false);
-static REFRESH: AtomicBool = AtomicBool::new(false);
+// Coalesce repaint requests. A pending full repaint always wins.
+static REFRESH: AtomicU8 = AtomicU8::new(0);
 
 pub fn enabled() -> bool { ENABLED.load(Relaxed) }
 pub fn redraw() {
-    if crate::video::active() && !REFRESH.swap(true, Release) { WAKER.wake(); }
+    request(2);
+}
+pub fn redraw_input() { request(1); }
+fn request(level: u8) {
+    if crate::video::active() && REFRESH.fetch_max(level, Release) == 0 { WAKER.wake(); }
 }
 
 fn status() -> u8 {
@@ -102,11 +107,11 @@ pub async fn run() {
     loop {
         core::future::poll_fn(|cx| {
             WAKER.register(cx.waker());
-            if REFRESH.load(Acquire) || !queue.is_empty() {
+            if REFRESH.load(Acquire) != 0 || !queue.is_empty() {
                 Poll::Ready(())
             } else { Poll::Pending }
         }).await;
-        let refresh = REFRESH.swap(false, AcqRel);
+        let refresh = REFRESH.swap(0, AcqRel);
         crate::gui::poll(queue, refresh);
     }
 }

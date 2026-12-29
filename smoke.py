@@ -159,6 +159,10 @@ def smoke(exe):
             expect(p, "guest")
             enter(p, "tamper")
             expect(p, "operator only")
+            enter(p, "log")
+            rows = screen(p).splitlines()[17:21]
+            assert any("LOGIN" in r[26:53] for r in rows), rows
+            print("PASS: log shows the rejected guest command")
             enter(p, "net local")
             expect(p, "packet dropped")
             enter(p, "textdesk")

@@ -28,6 +28,24 @@ impl InterruptIndex {
 }
 
 static TICKS: AtomicU64 = AtomicU64::new(0);
+static SLICES: AtomicU64 = AtomicU64::new(0);
+
+// PIT input is 1,193,182 Hz. Use 16 short scheduling quanta per legacy
+// timer tick, preserving the timebase for login limits, audit and smoltcp.
+const DIVISOR: u16 = 4096;
+const PER_TICK: u64 = 65536 / DIVISOR as u64;
+
+pub fn init_timer() {
+    use x86_64::instructions::port::Port;
+    // SAFETY: single CPU at boot before enabling interrupts. Channel 0
+    // generates IRQ0. Channel 2 (speaker) is left alone.
+    unsafe {
+        Port::<u8>::new(0x43).write(0x34); // low/high, rate generator
+        let mut ch = Port::<u8>::new(0x40);
+        ch.write(DIVISOR as u8);
+        ch.write((DIVISOR >> 8) as u8);
+    }
+}
 
 lazy_static! {
     static ref IDT: InterruptDescriptorTable = {
@@ -128,8 +146,12 @@ extern "C" fn timer_entry() {
 }
 
 extern "C" fn timer_handler(current_rsp: u64) -> u64 {
-    let ticks = TICKS.fetch_add(1, Ordering::Relaxed) + 1;
-    crate::put_num(24, 14, ticks, crate::GRAY);
+    let slice = SLICES.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+    if slice % PER_TICK == 0 {
+        let ticks = TICKS.fetch_add(1, Ordering::Relaxed) + 1;
+        crate::put_num(24, 14, ticks, crate::GRAY);
+        if ticks % 12 == 0 { crate::mouse::redraw(); }
+    }
 
     // SAFETY: we are ending the timer interrupt we are handling. This must
     // happen before we switch threads, or the PIC never sends another tick.
@@ -137,7 +159,6 @@ extern "C" fn timer_handler(current_rsp: u64) -> u64 {
         PICS.lock().notify_end_of_interrupt(InterruptIndex::Timer.as_u8());
     }
 
-    if ticks % 12 == 0 { crate::mouse::redraw(); }
     crate::scheduler::switch(current_rsp)
 }
 

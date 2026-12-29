@@ -17,6 +17,11 @@ sha2 = { version = "0.10", default-features = false, features = ["force-soft"] }
 
 smoltcp = { version = "=0.12.0", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "socket-tcp", "socket-udp", "socket-dns"] }
 
+# Keep debug assertions and symbols while optimizing the compositor,
+# authentication loops and interrupt paths in the regular QEMU build.
+[profile.dev.package.deviltalk]
+opt-level = 2
+
 [profile.dev.package.smoltcp]
 opt-level = 2
 

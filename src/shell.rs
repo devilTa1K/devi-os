@@ -136,6 +136,8 @@ pub fn handle_char(c: char) {
 }
 
 fn run(line: &[u8]) {
+    // Keep file payloads intact, but tolerate spaces around a command name.
+    let line = line.trim_ascii_start();
     if line.is_empty() {
         return;
     }
@@ -210,7 +212,8 @@ fn run(line: &[u8]) {
         b"ls" | b"cd" | b"pwd" | b"stat" | b"mkdir" | b"touch" | b"append" | b"cat"
         | b"put" | b"rm" | b"rmdir" | b"cp" | b"mv" | b"fs" | b"hex" | b"dump"
             => crate::files::command(cmd, arg),
-        b"log" => show_log(),
+        b"log" | b"logs" => show_log(),
+        _ if cmd.eq_ignore_ascii_case(b"log") => show_log(),
         b"caps" => caps(),
         b"grant" => change_cap(arg, true),
         b"revoke" => change_cap(arg, false),

@@ -311,15 +311,16 @@ pub fn init() {
 
 /// A kernel thread that re-verifies the chain and redraws the panel.
 pub extern "C" fn monitor() -> ! {
-    let mut n: u64 = 0;
+    let mut last = 0;
     loop {
-        n += 1;
-        if n % 200_000 == 0 {
-            crate::scheduler::reap_pending();
-        }
-        if n % 3_000_000 == 0 {
+        crate::scheduler::reap_pending();
+        let now = crate::interrupts::ticks();
+        if now.wrapping_sub(last) >= 9 {
+            last = now;
             draw_panel();
         }
+        // No lock is held. Sleep until the next interrupt instead of spinning.
+        x86_64::instructions::hlt();
     }
 }
 

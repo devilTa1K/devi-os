@@ -324,6 +324,7 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
     unsafe {
         interrupts::PICS.lock().initialize();
     }
+    interrupts::init_timer();
     mouse::init();
     x86_64::instructions::interrupts::enable();
 
