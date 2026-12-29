@@ -150,6 +150,7 @@ extern "C" fn timer_handler(current_rsp: u64) -> u64 {
     if slice % PER_TICK == 0 {
         let ticks = TICKS.fetch_add(1, Ordering::Relaxed) + 1;
         crate::put_num(24, 14, ticks, crate::GRAY);
+        crate::wan::on_tick();
         if ticks % 12 == 0 { crate::mouse::redraw(); }
     }
 

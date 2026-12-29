@@ -1,10 +1,10 @@
-//! Explicit, synchronous, outbound requests over QEMU user networking.
+//! Explicit, asynchronous, outbound requests over QEMU user networking.
 //! No listening sockets or access from user programs. One request at a time.
 use crate::{audit, interrupts::ticks, rtl::{CARD, Card}, shell::{label_num, out}, CYAN, RED, WHITE};
 use alloc::{format, vec};
 use smoltcp::{
     iface::{Config, Interface, SocketSet},
-    socket::{tcp, udp, dns},
+    socket::{tcp, udp, dns, dhcpv4},
     time::Instant,
     wire::{DnsQueryType, EthernetAddress, IpAddress, IpCidr, IpEndpoint, Ipv4Address},
 };
@@ -16,46 +16,86 @@ const DNS_FAIL: &[u8] = b"DNS query failed";
 
 fn now() -> Instant { Instant::from_millis((ticks() * 55) as i64) }
 
-struct Link<'a> {
-    card: &'a mut Card,
+struct Link {
+    epoch:u64,
+    dns:Option<IpAddress>,
+    local:Ipv4Address,
+    result:Reply,
     iface: Interface,
     start: u64,
     port: u16,
 }
 
-impl<'a> Link<'a> {
-    fn new(card: &'a mut Card) -> Result<Self> {
+impl Link {
+    fn new(card: &mut Card, epoch:u64, dynamic:bool) -> Result<Self> {
         let mut config = Config::new(EthernetAddress(card.mac).into());
         // Timer variation for ephemeral ports, not a cryptographic RNG.
         let seed = ticks().wrapping_mul(7919) ^ card.tx.sent;
         config.random_seed = seed;
         let mut iface = Interface::new(config, card, now());
-        iface.update_ip_addrs(|ips| {
-            ips.push(IpCidr::new(IpAddress::v4(10,0,2,15), 24)).unwrap();
-        });
-        iface.routes_mut().add_default_ipv4_route(Ipv4Address::new(10,0,2,2)).map_err(|_| FAILED)?;
-        Ok(Self { card, iface, start: ticks(), port: 49152 + (seed as u16 & 0x3fff) })
+        let local=Ipv4Address::new(10,0,2,15);
+        if !dynamic {
+            iface.update_ip_addrs(|ips| {ips.push(IpCidr::new(local.into(),24)).unwrap();});
+            iface.routes_mut().add_default_ipv4_route(Ipv4Address::new(10,0,2,2)).map_err(|_| FAILED)?;
+        }
+        Ok(Self { epoch, iface, start: ticks(), port: 49152 + (seed as u16 & 0x3fff),
+                  local, dns:Some(IpAddress::v4(10,0,2,3)), result:Reply::new() })
     }
 
-    fn poll(&mut self, sockets: &mut SocketSet<'_>) -> Result<()> {
-        if ticks().saturating_sub(self.start) > 18*8 { return Err(b"network timeout"); }
-        self.card.budget = 12;
-        self.iface.poll(now(), self.card, sockets);
+    // Poll at most once per logical tick. Neither the adapter lock nor a
+    // borrow of the console is held while the executor runs other tasks.
+    async fn poll(&mut self, sockets: &mut SocketSet<'_>) -> Result<()> {
+        let before=ticks();
+        core::future::poll_fn(|cx| {
+            WAKE.register(cx.waker());
+            if ticks()!=before || self.epoch!=EPOCH.load(Acquire) {Poll::Ready(())}
+            else {Poll::Pending}
+        }).await;
+        if self.epoch!=EPOCH.load(Acquire) || !crate::shell::operator_active() {
+            return Err(b"request cancelled");
+        }
+        if ticks().saturating_sub(self.start) > 18*8 {return Err(b"network timeout");}
+        let mut card=CARD.lock();
+        if !card.enabled {return Err(b"network disabled");}
+        card.budget=12;
+        self.iface.poll(now(), &mut *card, sockets);
         Ok(())
     }
 
-    fn address(&mut self, name: &str) -> Result<IpAddress> {
+    // Each request uses a fresh interface, so acquire a new lease when in
+    // DHCP mode. Never cache an address beyond the lifetime of its socket.
+    async fn configure(&mut self) -> Result<()> {
+        let mut set=SocketSet::new(vec![]);
+        let h=set.add(dhcpv4::Socket::new());
+        loop {
+            self.poll(&mut set).await?;
+            if let Some(dhcpv4::Event::Configured(config))=set.get_mut::<dhcpv4::Socket>(h).poll() {
+                self.local=config.address.address();
+                self.iface.update_ip_addrs(|ips| {
+                    ips.clear();
+                    ips.push(IpCidr::Ipv4(config.address)).unwrap();
+                });
+                if let Some(router)=config.router {
+                    self.iface.routes_mut().add_default_ipv4_route(router).map_err(|_|FAILED)?;
+                }
+                self.dns=config.dns_servers.first().copied().map(IpAddress::Ipv4);
+                return Ok(());
+            }
+        }
+    }
+
+    async fn address(&mut self, name: &str) -> Result<IpAddress> {
         if let Ok(ip) = name.parse::<core::net::Ipv4Addr>() { return Ok(IpAddress::Ipv4(ip)); }
         if name.is_empty() || name.split('.').any(|s| s.is_empty() || s.len()>63 ||
             s.starts_with('-') || s.ends_with('-') ||
             !s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
             || !name.bytes().any(|c| c.is_ascii_alphabetic()) { return Err(INVALID); }
         let mut set = SocketSet::new(vec![]);
-        let h = set.add(dns::Socket::new(&[IpAddress::v4(10,0,2,3)], vec![]));
+        let h = set.add(dns::Socket::new(&[self.dns.ok_or(DNS_FAIL)?], vec![]));
         let query = set.get_mut::<dns::Socket>(h)
             .start_query(self.iface.context(), name, DnsQueryType::A).map_err(|_| DNS_FAIL)?;
         loop {
-            self.poll(&mut set)?;
+            self.poll(&mut set).await?;
             match set.get_mut::<dns::Socket>(h).get_query_result(query) {
                 Ok(ips) => return ips.first().copied().ok_or(DNS_FAIL),
                 Err(dns::GetQueryResultError::Pending) => core::hint::spin_loop(),
@@ -64,7 +104,7 @@ impl<'a> Link<'a> {
         }
     }
 
-    fn udp(&mut self, peer: IpEndpoint, message: &[u8]) -> Result<()> {
+    async fn udp(&mut self, peer: IpEndpoint, message: &[u8]) -> Result<()> {
         if message.is_empty() { return Err(b"udp HOST PORT TEXT"); }
         let buffer = || udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 2], vec![0; 1536]);
         let mut socket = udp::Socket::new(buffer(), buffer());
@@ -73,11 +113,11 @@ impl<'a> Link<'a> {
         let mut set = SocketSet::new(vec![]);
         let h = set.add(socket);
         loop {
-            self.poll(&mut set)?;
+            self.poll(&mut set).await?;
             if let Ok((data, meta)) = set.get_mut::<udp::Socket>(h).recv() {
                 if meta.endpoint == peer {
-                    out(&label_num(b"UDP bytes ", data.len() as u64), CYAN);
-                    for line in data.chunks(27).take(3) { out(line, WHITE); }
+                    self.result.line(&label_num(b"UDP bytes ", data.len() as u64), CYAN);
+                    for line in data.chunks(27).take(3) { self.result.line(line, WHITE); }
                     return Ok(());
                 }
             }
@@ -85,7 +125,7 @@ impl<'a> Link<'a> {
         }
     }
 
-    fn http(&mut self, peer: IpEndpoint, host: &str, path: &str) -> Result<()> {
+    async fn http(&mut self, peer: IpEndpoint, host: &str, path: &str) -> Result<()> {
         if !path.starts_with('/') || !path.bytes().all(|c| c.is_ascii_graphic()) {
             return Err(b"get HOST [PORT] [/path]");
         }
@@ -98,7 +138,7 @@ impl<'a> Link<'a> {
         let mut reply = vec![0;4096];
         let (mut sent, mut used) = (0,0);
         loop {
-            self.poll(&mut set)?;
+            self.poll(&mut set).await?;
             let sock = set.get_mut::<tcp::Socket>(h);
             if sock.can_send() && sent < request.len() {
                 sent += sock.send_slice(&request.as_bytes()[sent..]).map_err(|_| FAILED)?;
@@ -108,7 +148,7 @@ impl<'a> Link<'a> {
             }
             if used == reply.len() || !sock.is_active() || (sent > 0 && !sock.may_recv()) {
                 if used == reply.len() { sock.abort(); } else { sock.close(); }
-                self.poll(&mut set)?;
+                self.poll(&mut set).await?;
                 break;
             }
             core::hint::spin_loop();
@@ -116,18 +156,22 @@ impl<'a> Link<'a> {
         let data = &reply[..used];
         let header = data.windows(4).position(|s| s == b"\r\n\r\n").ok_or(FAILED)?;
         if !data.starts_with(b"HTTP/") { return Err(FAILED); }
-        out(data.split(|&b| b == b'\r').next().unwrap_or_default(), CYAN);
-        for line in data[header+4..].chunks(27).take(3) { out(line, WHITE); }
+        self.result.line(data.split(|&b| b == b'\r').next().unwrap_or_default(), CYAN);
+        for line in data[header+4..].chunks(27).take(3) { self.result.line(line, WHITE); }
         Ok(())
     }
 
-    fn request(&mut self, cmd: &[u8], arg: &[u8]) -> Result<()> {
+    async fn request(&mut self, cmd: &[u8], arg: &[u8]) -> Result<()> {
+        if cmd==b"dhcp" {
+            self.result.line(format!("DHCP {}",self.local).as_bytes(),CYAN);
+            return Ok(());
+        }
         let arg = core::str::from_utf8(arg).map_err(|_| INVALID)?;
         let (host, rest) = arg.split_once(' ').unwrap_or((arg, ""));
         if cmd == b"resolve" {
             if !rest.is_empty() { return Err(INVALID); }
-            let ip = self.address(host)?;
-            out(format!("{ip}").as_bytes(), CYAN);
+            let ip = self.address(host).await?;
+            self.result.line(format!("{ip}").as_bytes(), CYAN);
             return Ok(());
         }
         let (port, body) = if cmd == b"get" && (rest.starts_with('/') || rest.is_empty()) {
@@ -136,24 +180,98 @@ impl<'a> Link<'a> {
             let (p, body) = rest.split_once(' ').unwrap_or((rest, ""));
             (p.parse::<u16>().ok().filter(|&v| v > 0).ok_or(INVALID)?, body)
         };
-        let addr = self.address(host)?;
+        let addr = self.address(host).await?;
         let IpAddress::Ipv4(v4) = addr;
         if v4.is_unspecified() || v4.is_multicast() || v4.is_broadcast() || v4.is_loopback()
-            || matches!(v4.octets(), [10,0,2,0|15|255]) { return Err(INVALID); }
+            || self.local==v4 || matches!(v4.octets(), [10,0,2,0|255]) { return Err(INVALID); }
         let peer = IpEndpoint::new(addr, port);
-        if cmd == b"udp" { self.udp(peer, body.as_bytes()) }
-        else { self.http(peer, host, if body.is_empty() { "/" } else { body }) }
+        if cmd == b"udp" { self.udp(peer, body.as_bytes()).await }
+        else { self.http(peer, host, if body.is_empty() { "/" } else { body }).await }
     }
 }
 
-pub fn disable() { CARD.lock().enabled = false; }
+use core::{task::Poll, sync::atomic::{AtomicBool, AtomicU64, Ordering::*}};
+use futures_util::task::AtomicWaker;
+use spin::Mutex;
+
+struct Reply { rows:[([u8;27],u8);4], used:usize }
+impl Reply {
+    const fn new()->Self { Self {rows:[([0;27],0);4],used:0} }
+    fn line(&mut self,bytes:&[u8],color:u8) {
+        if self.used==4 {return;}
+        let n=bytes.len().min(27);
+        self.rows[self.used].0[..n].copy_from_slice(&bytes[..n]);
+        self.rows[self.used].1=color;
+        self.used+=1;
+    }
+    fn show(&self) {
+        crate::shell::clear_output();
+        if self.used==0 {out(b"no reply yet",WHITE);}
+        for (row,col) in &self.rows[..self.used] {out(row,*col);}
+        crate::mouse::redraw();
+    }
+}
+
+struct Job {cmd:&'static [u8], data:[u8;64], len:usize, epoch:u64, sequence:u64}
+static QUEUE:Mutex<Option<Job>>=Mutex::new(None);
+static LAST:Mutex<Reply>=Mutex::new(Reply::new());
+static BUSY:AtomicBool=AtomicBool::new(false);
+static DHCP:AtomicBool=AtomicBool::new(false);
+static EPOCH:AtomicU64=AtomicU64::new(0);
+static COMMAND:AtomicU64=AtomicU64::new(0);
+static WAKE:AtomicWaker=AtomicWaker::new();
+
+pub fn on_tick() { if BUSY.load(Relaxed) { WAKE.wake(); } }
+pub fn new_command() { COMMAND.fetch_add(1,Relaxed); }
+
+pub fn disable() {
+    CARD.lock().enabled=false;
+    DHCP.store(false,Release);
+    EPOCH.fetch_add(1,AcqRel);
+    *LAST.lock()=Reply::new();
+    WAKE.wake();
+}
+
+pub async fn worker() {
+    loop {
+        let job=core::future::poll_fn(|cx| {
+            WAKE.register(cx.waker());
+            match QUEUE.lock().take() {Some(j)=>Poll::Ready(j),None=>Poll::Pending}
+        }).await;
+        let dynamic=job.cmd==b"dhcp" || DHCP.load(Acquire);
+        let link=Link::new(&mut CARD.lock(),job.epoch,dynamic);
+        let result=async {
+            let mut link=link?;
+            if dynamic {link.configure().await?;}
+            link.request(job.cmd,&job.data[..job.len]).await?;
+            Ok::<Reply,&'static [u8]>(link.result)
+        }.await;
+        if job.epoch==EPOCH.load(Acquire) && crate::shell::operator_active() {
+            let code=match job.cmd {b"udp"=>2,b"get"=>3,b"dhcp"=>6,_=>4};
+            audit::record(audit::LINK,0,if result.is_ok(){code}else{5});
+            let response=match result {
+                Ok(r)=>{
+                    if job.cmd==b"dhcp" {DHCP.store(true,Release);}
+                    r
+                }
+                Err(e)=>{let mut r=Reply::new();r.line(e,RED);r}
+            };
+            // Avoid overwriting a newer command, including a password prompt.
+            if job.sequence==COMMAND.load(Relaxed) && !crate::shell::auth_prompt() {
+                response.show();
+            }
+            *LAST.lock()=response;
+        }
+        BUSY.store(false,Release);
+    }
+}
 
 pub fn command(cmd: &[u8], arg: &[u8], operator: bool) {
     let mut card = CARD.lock();
     if cmd == b"wan" && arg.is_empty() {
         if !card.present() { out(b"RTL8139 absent", RED); return; }
         out(if card.enabled { b"RTL8139 on" } else { b"RTL8139 off" }, CYAN);
-        out(b"10.0.2.15/24 gw 10.0.2.2", WHITE);
+        out(if DHCP.load(Acquire) {b"DHCP per request"} else {b"10.0.2.15/24 gw 10.0.2.2"}, WHITE);
         out(&label_num(b"sent ", card.tx.sent), WHITE);
         out(&label_num(b"received ", card.received), WHITE);
         return;
@@ -166,8 +284,14 @@ pub fn command(cmd: &[u8], arg: &[u8], operator: bool) {
     if !card.present() { out(b"RTL8139 absent", RED); return; }
     if cmd == b"wan" {
         match arg {
-            b"on" => card.enabled = true,
-            b"off" => card.enabled = false,
+            b"on" => {card.enabled = true; DHCP.store(false,Release);},
+            b"off" => {
+                drop(card);
+                disable();
+                audit::record(audit::LINK,0,0);
+                out(b"RTL8139 off",CYAN);
+                return;
+            },
             _ => { out(b"wan on | wan off", RED); return; }
         }
         audit::record(audit::LINK, 0, card.enabled as u64);
@@ -175,9 +299,17 @@ pub fn command(cmd: &[u8], arg: &[u8], operator: bool) {
         return;
     }
     if !card.enabled { out(b"network disabled", RED); return; }
-    let result = Link::new(&mut card).and_then(|mut link| link.request(cmd, arg));
-    audit::record(audit::LINK, 0, if result.is_err() { 5 } else {
-        match cmd { b"udp" => 2, b"get" => 3, _ => 4 }
-    });
-    if let Err(e) = result { out(e, RED); }
+    drop(card);
+    if cmd==b"reply" {
+        if BUSY.load(Acquire) {out(b"request pending",WHITE);}
+        else {LAST.lock().show();}
+        return;
+    }
+    if BUSY.swap(true,AcqRel) {out(b"one request at a time",RED);return;}
+    let cmd:&'static [u8]=match cmd {b"udp"=>b"udp",b"get"=>b"get",b"dhcp"=>b"dhcp",_=>b"resolve"};
+    let mut job=Job{cmd,data:[0;64],len:arg.len(),epoch:EPOCH.load(Acquire),sequence:COMMAND.load(Relaxed)};
+    job.data[..arg.len()].copy_from_slice(arg);
+    *QUEUE.lock()=Some(job);
+    out(b"pending - use reply",WHITE);
+    WAKE.wake();
 }

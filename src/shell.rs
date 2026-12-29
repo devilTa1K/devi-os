@@ -35,7 +35,7 @@ const LOCKOUT_TICKS: u64 = 540;
 /// every grant and revoke is written to the audit log.
 static SHELL_CAPS: AtomicU32 = AtomicU32::new(CAP_FILES);
 
-fn clear_output() {
+pub(crate) fn clear_output() {
     for r in OUT_FIRST..=OUT_LAST {
         for c in 0..OUT_WIDTH {
             put_char(r, OUT_COL + c, b' ', GRAY);
@@ -155,6 +155,7 @@ pub fn handle_char(c: char) {
 fn run(line: &[u8]) {
     // Keep file payloads intact, but tolerate spaces around a command name.
     let line = line.trim_ascii_start();
+    crate::wan::new_command();
     if line.is_empty() {
         return;
     }
@@ -223,7 +224,7 @@ fn run(line: &[u8]) {
             for entry in h.recent().take(4) { out(entry,WHITE); }
         }
         b"help" => help(),
-        b"wan" | b"get" | b"udp" | b"resolve" => crate::wan::command(cmd, arg, operator),
+        b"wan" | b"get" | b"udp" | b"resolve" | b"dhcp" | b"reply" => crate::wan::command(cmd, arg, operator),
         b"net" => network(arg, operator),
         b"home" if signed_in => crate::files::select_home(!operator),
         b"home" => out(b"login required for home", RED),
@@ -460,6 +461,11 @@ fn end_session(reason: u64) {
         audit::record(audit::REVOKE, 0, CAP_SECRET as u64);
     }
     audit::record(audit::SESSION, 0, reason);
+}
+
+pub fn operator_active() -> bool {
+    crate::interrupts::ticks() < SESSION_UNTIL.load(Ordering::Relaxed)
+        && !ANALYST.load(Ordering::Relaxed)
 }
 
 fn session_active() -> bool {

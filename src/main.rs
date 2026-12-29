@@ -336,6 +336,7 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
     input::init();
     executor.spawn(task::Task::new(task::keyboard::print_keypresses()));
     executor.spawn(task::Task::new(mouse::run()));
+    executor.spawn(task::Task::new(wan::worker()));
     executor.run()
 }
 

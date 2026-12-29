@@ -193,6 +193,7 @@ fn arg_name(kind: u8, arg: u64) -> &'static [u8; 8] {
         (LINK, 2) => b"UDP     ",
         (LINK, 3) => b"HTTP    ",
         (LINK, 4) => b"DNS     ",
+        (LINK, 6) => b"DHCP    ",
         (LINK, _) => b"FAILED  ",
         (VOLUME, _) => b"COMMIT  ",
         (DENY, 1) => b"PRINT   ",

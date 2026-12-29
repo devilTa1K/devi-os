@@ -7,7 +7,7 @@ const WORDS:&[&[u8]]=&[
     b"help",b"help2",b"apps",b"run",b"desk",b"textdesk",b"ls",b"lsrom",b"cd",
     b"pwd",b"stat",b"mkdir",b"touch",b"append",b"cat",b"put",b"rm",b"rmdir",
     b"cp",b"mv",b"fs",b"fshelp",b"hex",b"dump",b"shared",b"home",b"log",
-    b"whoami",b"login",b"logout",b"uptime",b"caps",b"mem",b"mem2",b"disk",
+    b"whoami",b"login",b"logout",b"uptime",b"dhcp",b"reply",b"caps",b"mem",b"mem2",b"disk",
     b"ps",b"threads",b"wan",b"net",b"resolve",b"get",b"udp",b"clear",b"history",
 ];
 
