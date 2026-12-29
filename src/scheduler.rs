@@ -681,6 +681,7 @@ pub fn reap_pending() -> usize {
                 0
             }
         };
+        crate::files::close_reader(idx);
         clear_ranges(idx);
         pool_push(stack, top);
         crate::audit::record(crate::audit::REAP, idx as u8, freed as u64);

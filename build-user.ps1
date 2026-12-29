@@ -69,8 +69,9 @@ $ok11 = Build-One "notes" "notes" "link-elf.ld" $false
 $ok12 = Build-One "send" "send" "link-elf.ld" $false
 $ok13 = Build-One "recv" "recv" "link-elf.ld" $false
 $ok14 = Build-One "review" "review" "link-elf.ld" $false
-if ($ok1 -eq $true -and $ok2 -eq $true -and $ok3 -eq $true -and $ok4 -eq $true -and $ok5 -eq $true -and $ok6 -eq $true -and $ok7 -eq $true -and $ok8 -eq $true -and $ok9 -eq $true -and $ok10 -eq $true -and $ok11 -eq $true -and $ok12 -eq $true -and $ok13 -eq $true -and $ok14 -eq $true) {
-    Write-Host "All fourteen programs built."
+$ok15 = Build-One "view" "view" "link-elf.ld" $false
+if ($ok15 -eq $true -and $ok1 -eq $true -and $ok2 -eq $true -and $ok3 -eq $true -and $ok4 -eq $true -and $ok5 -eq $true -and $ok6 -eq $true -and $ok7 -eq $true -and $ok8 -eq $true -and $ok9 -eq $true -and $ok10 -eq $true -and $ok11 -eq $true -and $ok12 -eq $true -and $ok13 -eq $true -and $ok14 -eq $true) {
+    Write-Host "All fifteen programs built."
 } else {
     throw "User build failed. Do not boot stale binaries."
 }

@@ -230,6 +230,8 @@ fn arg_name(kind: u8, arg: u64) -> &'static [u8; 8] {
         (SERVICE, 9) => b"NOTEREAD",
         (SERVICE, 10) => b"NOTESAVE",
         (SERVICE, 11) => b"SEND    ",
+        (SERVICE, 13) => b"OPEN    ",
+        (SERVICE, 14) => b"READFILE",
         (SERVICE, 12) => b"RECEIVE ",
         (REAP, _) => b"FREED   ",
         (START, _) => b"RING 3  ",

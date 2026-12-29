@@ -269,7 +269,7 @@ fn run(line: &[u8]) {
             out(b"echo calc notes send recv", WHITE);
             out(b"review hello helloelf data", WHITE);
             out(b"rotest nxtest badwrite", WHITE);
-            out(b"exittest snoop", WHITE);
+            out(b"exittest snoop view", WHITE);
         }
         b"ps" => ps_command(arg),
         b"kill" => kill_command(arg),

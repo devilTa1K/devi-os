@@ -9,7 +9,7 @@ EXPECTED = {
     "hello.bin": 1, "badwrite.bin": 1, "hello_seg.elf": 1, "data.elf": 1,
     "rotest.elf": 1, "nxtest.elf": 1, "exittest.elf": 1, "snoop.elf": 33,
     "echo.elf": 33, "calc.elf": 33, "notes.elf": 97, "send.elf": 161,
-    "recv.elf": 257, "review.elf": 17,
+    "recv.elf": 257, "review.elf": 17, "view.elf": 545,
 }
 
 

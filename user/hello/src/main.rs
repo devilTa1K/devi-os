@@ -36,7 +36,7 @@ fn idle() -> ! {
 }
 
 // ---- hello (the default program) ----
-#[cfg(not(any(feature = "bad", feature = "data", feature = "rotest", feature = "nxtest", feature = "exittest", feature = "echo", feature = "snoop", feature = "calc", feature = "notes", feature = "send", feature = "recv", feature = "review")))]
+#[cfg(not(any(feature = "bad", feature = "data", feature = "rotest", feature = "nxtest", feature = "exittest", feature = "echo", feature = "snoop", feature = "calc", feature = "notes", feature = "send", feature = "recv", feature = "review", feature = "view")))]
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
     write(b"Hello from Rust!");
@@ -375,5 +375,27 @@ pub extern "C" fn _start() -> ! {
         }
         if shown == 0 { hello::print(b"No recent alerts"); }
     } else { hello::print(b"audit unavailable"); }
+    hello::exit(0)
+}
+
+#[cfg(feature="view")]
+#[unsafe(no_mangle)]
+pub extern "C" fn _start()->! {
+    hello::print(b"Shared /path or quit");
+    let mut line=[0;64];
+    let mut data=[0;64];
+    while let Some(name)=hello::read(&mut line) {
+        if name==b"quit" {break;}
+        if !name.is_empty() && !hello::open_shared(name) {
+            hello::print(b"cannot open shared");
+            continue;
+        }
+        match hello::read_shared(&mut data) {
+            Some([])=>{hello::print(b"end of file");hello::close_shared();}
+            Some(bytes)=>hello::print(bytes),
+            None=>hello::print(b"reopen shared file"),
+        }
+    }
+    hello::close_shared();
     hello::exit(0)
 }

@@ -15,7 +15,7 @@ function Who($t) {
     return "Thread $k"
 }
 function CallName($n) {
-    switch ([int]$n) { 1 { "PRINT" } 2 { "NETWORK" } 3 { "FILES" } 5 { "AUDIT_READ" } 8 { "INPUT" } 9 { "NOTE_READ" } 10 { "NOTE_WRITE" } 11 { "SEND" } 12 { "RECEIVE" } default { "unknown call $n" } }
+    switch ([int]$n) { 1 { "PRINT" } 2 { "NETWORK" } 3 { "FILES" } 5 { "AUDIT_READ" } 8 { "INPUT" } 9 { "NOTE_READ" } 10 { "NOTE_WRITE" } 11 { "SEND" } 12 { "RECEIVE" } 13 { "OPEN" } 14 { "READ_FILE" } 15 { "CLOSE" } default { "unknown call $n" } }
 }
 function CapList($bits) {
     $b = [int64]$bits
@@ -28,6 +28,7 @@ function CapList($bits) {
     if ($b -band 32) { $l += "INPUT" }
     if ($b -band 64) { $l += "NOTES" }
     if ($b -band 128) { $l += "SEND" }
+    if ($b -band 512) { $l += "SHARED_READ" }
     if ($b -band 256) { $l += "RECEIVE" }
     if ($l.Count -eq 0) { return "no capabilities" }
     return ($l -join ", ")

@@ -246,3 +246,40 @@ pub fn command(cmd: &[u8], arg: &[u8]) {
         _=>{}
     }
 }
+
+// Ring-3 readers get one sequential handle per thread, limited to shared
+// storage. No user-supplied inode numbers, pointers or home mount selectors.
+// Syscalls use try_lock because the preempted console may hold the volume.
+#[derive(Clone, Copy)]
+struct Handle { id:usize, generation:u64, offset:usize }
+
+static READERS:spin::Mutex<[Option<Handle>;250]>=spin::Mutex::new([None;250]);
+
+pub fn close_reader(tid:usize) {
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        if let Some(slot)=READERS.lock().get_mut(tid) { *slot=None; }
+    });
+}
+
+pub fn open_reader(tid:usize,path:&[u8])->Option<usize> {
+    close_reader(tid);
+    if !path.starts_with(b"/") {return None;}
+    let s=STORES[0].try_lock()?;
+    let generation=s.generation?;
+    let id=s.tree.resolve(path).ok()?;
+    if s.tree.nodes[id].kind!=FILE {return None;}
+    *READERS.lock().get_mut(tid)?=Some(Handle{id,generation,offset:0});
+    Some(0)
+}
+
+pub fn read_chunk(tid:usize,buf:&mut [u8;64])->Option<usize> {
+    let s=STORES[0].try_lock()?;
+    let mut readers=READERS.lock();
+    let handle=readers.get_mut(tid)?.as_mut()?;
+    if s.generation!=Some(handle.generation) {return None;}
+    let size=s.tree.nodes[handle.id].size as usize;
+    let n=(size.checked_sub(handle.offset)?).min(buf.len());
+    buf[..n].copy_from_slice(&s.data[handle.id][handle.offset..handle.offset+n]);
+    handle.offset+=n;
+    Some(n)
+}

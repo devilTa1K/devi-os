@@ -11,6 +11,7 @@ pub const CAP_INPUT: u32 = 1 << 5;
 pub const CAP_NOTES: u32 = 1 << 6;
 pub const CAP_SEND: u32 = 1 << 7;
 pub const CAP_RECEIVE: u32 = 1 << 8;
+pub const CAP_SHARED_READ: u32 = 1 << 9;
 pub const CAP_ALL: u32 = u32::MAX;
 
 // Syscall numbers (in rax). The argument goes in rdi.
@@ -27,7 +28,10 @@ pub const SYS_NOTE_READ: u64 = 9;
 pub const SYS_NOTE_WRITE: u64 = 10;
 pub const SYS_SEND: u64 = 11;
 pub const SYS_RECEIVE: u64 = 12;
-pub const FILTER_ALL: u32 = (1 << 13) - 2;
+pub const SYS_OPEN: u64 = 13;
+pub const SYS_READ: u64 = 14;
+pub const SYS_CLOSE: u64 = 15;
+pub const FILTER_ALL: u32 = (1 << 16) - 2;
 
 // Results (returned in rax).
 pub const OK: u64 = 0;
@@ -127,6 +131,7 @@ extern "C" fn syscall_handler(num: u64, arg: u64, arg2: u64) -> u64 {
         SYS_READ_LINE => (CAP_INPUT, b"INPUT   "),
         SYS_NOTE_READ | SYS_NOTE_WRITE => (CAP_NOTES, b"NOTES   "),
         SYS_SEND => (CAP_SEND, b"SEND    "),
+        SYS_OPEN | SYS_READ | SYS_CLOSE => (CAP_SHARED_READ, b"SHARED  "),
         SYS_RECEIVE => (CAP_RECEIVE, b"RECEIVE "),
         _ => return UNKNOWN,
     };
@@ -152,7 +157,11 @@ extern "C" fn syscall_handler(num: u64, arg: u64, arg2: u64) -> u64 {
         return crate::fs::read(crate::scheduler::current_id(), arg);
     }
 
-    if matches!(num, SYS_NOTE_READ | SYS_NOTE_WRITE | SYS_SEND | SYS_RECEIVE) {
+    if num == SYS_CLOSE {
+        crate::files::close_reader(crate::scheduler::current_id());
+        return OK;
+    }
+    if matches!(num, SYS_NOTE_READ | SYS_NOTE_WRITE | SYS_SEND | SYS_RECEIVE | SYS_OPEN | SYS_READ) {
         return packet_call(num, arg, arg2);
     }
     if num == SYS_READ_LINE {
@@ -383,14 +392,14 @@ fn read_line_call(ptr: u64, cap: u64) -> u64 {
 /// Accept one bounded packet. Note reads take the slot in byte zero and
 /// replace the buffer. Receive returns a kernel-supplied sender byte.
 fn packet_call(num: u64, ptr: u64, len: u64) -> u64 {
-    let output = matches!(num, SYS_NOTE_READ | SYS_RECEIVE);
+    let output = matches!(num, SYS_NOTE_READ | SYS_RECEIVE | SYS_READ);
     if len == 0 || len > 64 || (output && len != 64)
         || !crate::scheduler::user_range_ok(ptr, len, output) {
         return reject(ptr);
     }
     let mut buf = [0u8; 64];
     let n = len as usize;
-    if num != SYS_RECEIVE {
+    if num != SYS_RECEIVE && num != SYS_READ {
         let size = if output { 1 } else { n };
         crate::memory::with_user_access(|| {
             // SAFETY: one validated caller range, no wait or context switch.
@@ -402,6 +411,8 @@ fn packet_call(num: u64, ptr: u64, len: u64) -> u64 {
         SYS_NOTE_READ => crate::services::read(&mut buf),
         SYS_NOTE_WRITE => crate::services::write(&buf[..n]),
         SYS_SEND => crate::services::send(tid, &buf[..n]),
+        SYS_OPEN => crate::files::open_reader(tid as usize, &buf[..n]),
+        SYS_READ => crate::files::read_chunk(tid as usize, &mut buf),
         SYS_RECEIVE => crate::services::receive(&mut buf),
         _ => None,
     };

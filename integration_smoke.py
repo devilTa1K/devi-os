@@ -77,6 +77,17 @@ def filesystem(folder):
     with boot(folder, "qemu-system-x86_64", 2, files=True) as p:
         check(p, "cat work/a", "newer")
         check(p, "dump copy.bin 10", "00 ff")
+        from smoke import program_ready
+        check(p, "run view", "Shared /path or quit")
+        program_ready(p)
+        check(p, "/work/a", ": newer")
+        program_ready(p)
+        check(p, "", "end of file")
+        program_ready(p)
+        check(p, "/secret.key", "cannot open shared")
+        program_ready(p)
+        check(p, "quit", "Input: SHELL")
+        print("PASS: ring-3 shared file open, read, EOF and ROM isolation")
     image = bytearray(disk.read_bytes())
     bank = max(range(2), key=lambda i: int.from_bytes(image[520+512*i:528+512*i], "little"))
     # Damage the current data extent of inode 2. Its previous bank must survive.

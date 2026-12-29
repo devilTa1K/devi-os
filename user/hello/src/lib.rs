@@ -57,3 +57,15 @@ pub fn audit(buf: &mut [u8; 512]) -> Option<&[u8]> {
     if n > 32 { return None; }
     Some(&buf[..n as usize * 16])
 }
+
+/// The only file handle is implicit, scoped to this thread and read-only.
+pub fn open_shared(path:&[u8])->bool {
+    call(13,path.as_ptr() as u64,path.len())==0
+}
+
+pub fn read_shared(buf:&mut [u8;64])->Option<&[u8]> {
+    let n=call(14,buf.as_mut_ptr() as u64,buf.len());
+    buf.get(..n as usize)
+}
+
+pub fn close_shared() { call(15,0,0); }

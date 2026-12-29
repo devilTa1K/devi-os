@@ -17,7 +17,7 @@ pub const PROGRAM_BASE: u64 = 0x5555_1000_0000;
 
 use crate::syscall::{CAP_PRINT, CAP_INPUT, CAP_NOTES, CAP_SEND, CAP_RECEIVE, CAP_AUDIT};
 
-pub static PROGRAMS: [Program; 14] = [
+pub static PROGRAMS: [Program; 15] = [
     Program { name: b"calc", image: include_bytes!("../user/hello/calc.elf"), caps: CAP_PRINT | CAP_INPUT, elf: true },
     Program { name: b"notes", image: include_bytes!("../user/hello/notes.elf"), caps: CAP_PRINT | CAP_INPUT | CAP_NOTES, elf: true },
     Program { name: b"send", image: include_bytes!("../user/hello/send.elf"), caps: CAP_PRINT | CAP_INPUT | CAP_SEND, elf: true },
@@ -62,6 +62,7 @@ pub static PROGRAMS: [Program; 14] = [
         caps: crate::syscall::CAP_PRINT,
         elf: true,
     },
+    Program { name: b"view", image: include_bytes!("../user/hello/view.elf"), caps: CAP_PRINT | CAP_INPUT | crate::syscall::CAP_SHARED_READ, elf:true },
 ];
 
 pub fn find(name: &[u8]) -> Option<&'static Program> {
@@ -76,6 +77,7 @@ pub fn run(p: &Program) -> bool {
         return false;
     };
     let allowed = match p.name {
+        b"view" => CAP_PRINT | CAP_INPUT | crate::syscall::CAP_SHARED_READ,
         b"notes" => CAP_PRINT | CAP_INPUT | CAP_NOTES,
         b"send" => CAP_PRINT | CAP_INPUT | CAP_SEND,
         b"recv" => CAP_PRINT | CAP_RECEIVE,
