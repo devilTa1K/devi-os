@@ -451,6 +451,7 @@ fn overflow() {
 
 
 fn end_session(reason: u64) {
+    crate::services::reset_channel();
     *HISTORY.lock()=crate::history::History::new();
     crate::files::shared();
     crate::wan::disable();
@@ -461,6 +462,11 @@ fn end_session(reason: u64) {
         audit::record(audit::REVOKE, 0, CAP_SECRET as u64);
     }
     audit::record(audit::SESSION, 0, reason);
+}
+
+pub fn channel_active() -> bool {
+    let until = SESSION_UNTIL.load(Ordering::Relaxed);
+    until==0 || crate::interrupts::ticks()<until
 }
 
 pub fn operator_active() -> bool {
@@ -512,6 +518,7 @@ fn finish_grant(pass: &[u8]) {
         if login {
             let expiry = crate::interrupts::ticks().saturating_add(SESSION_TICKS);
             *HISTORY.lock()=crate::history::History::new();
+            crate::services::reset_channel();
             SESSION_UNTIL.store(expiry, Ordering::Relaxed);
             ANALYST.store(analyst, Ordering::Relaxed);
             // A role transition cannot inherit a previous SECRET grant.
@@ -572,6 +579,9 @@ pub(crate) fn run_program(arg: &[u8]) {
     // Publish keyboard focus before a new thread can issue its first read.
     let started = x86_64::instructions::interrupts::without_interrupts(|| {
         if !crate::programs::run(p) { return false; }
+        if p.caps & (crate::syscall::CAP_SEND|crate::syscall::CAP_RECEIVE)!=0 {
+            crate::services::bind_channel(crate::scheduler::last_thread_id());
+        }
         out(b"started in ring 3", CYAN);
         if p.caps & crate::syscall::CAP_INPUT != 0 {
             crate::input::set_foreground(crate::scheduler::last_thread_id());

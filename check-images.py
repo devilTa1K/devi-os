@@ -13,39 +13,56 @@ EXPECTED = {
 }
 
 
-def launches(lines):
-    head = bytes(32)
-    expected = 0
-    start = None
-    parts = []
-    for line in lines:
+class Chain:
+    """Verify one ordered DT1 stream, retaining at most one partial launch."""
+
+    def __init__(self):
+        self.head = bytes(32)
+        self.expected = 0
+        self.start = None
+        self.parts = []
+
+    def accept(self, line):
         row = line.split()
         if not row or row[0] != "DT1":
-            continue
+            return None, None
         if len(row) != 8:
             raise ValueError("partial DT1 line")
-        seq, tick, kind, tid, arg = map(int, row[1:6])
-        if seq != expected or row[6].lower() != head.hex():
+        event = seq, tick, kind, tid, arg = tuple(map(int, row[1:6]))
+        if seq != self.expected or row[6].lower() != self.head.hex():
             raise ValueError(f"gap or broken link at #{seq}")
-        head = hashlib.sha256(head + struct.pack("<QQBBQ", seq, tick, kind, tid, arg)).digest()
+        head = hashlib.sha256(self.head + struct.pack("<QQBBQ", *event)).digest()
         if head.hex() != row[7].lower():
             raise ValueError(f"wrong hash at #{seq}")
-        expected += 1
+        launch = None
         if 14 <= kind <= 17:
-            if not start or start[0] != tid or kind != 14 + len(parts):
+            if not self.start or self.start[0] != tid or kind != 14 + len(self.parts):
                 raise ValueError(f"unexpected image word at #{seq}")
-            parts.append(arg.to_bytes(8, "big"))
+            self.parts.append(arg.to_bytes(8, "big"))
             if kind == 17:
-                yield (*start, b"".join(parts).hex())
-                start = None
-                parts.clear()
-        elif parts:
+                launch = (*self.start, b"".join(self.parts).hex())
+                self.start = None
+                self.parts.clear()
+        elif self.parts:
             raise ValueError(f"interrupted image at #{seq}")
         else:
-            # Boot demos also emit START but have no program manifest.
-            start = (tid, arg) if kind == 2 else None
-    if parts:
-        raise ValueError("truncated measurement")
+            self.start = (tid, arg) if kind == 2 else None
+        self.head = head
+        self.expected += 1
+        return event, launch
+
+    def finish(self):
+        if self.parts:
+            raise ValueError("truncated measurement")
+
+
+def launches(lines):
+    chain = Chain()
+    for line in lines:
+        _, launch = chain.accept(line)
+        if launch is not None:
+            yield launch
+    chain.finish()
 
 
 def check(lines, images):

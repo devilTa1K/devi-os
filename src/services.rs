@@ -56,12 +56,30 @@ struct Mailbox {
     count: usize,
 }
 
-static MAIL: Mutex<Mailbox> = Mutex::new(Mailbox {
-    messages: [[0; 64]; 8], head: 0, count: 0,
-});
+// Every login/logout starts an empty channel. Only applications launched
+// by this console session with the proper directional grant can use it.
+// No application-supplied channel IDs or thread IDs are accepted.
+const EMPTY:Mailbox=Mailbox{messages:[[0;64];8],head:0,count:0};
+static MAIL: Mutex<Mailbox> = Mutex::new(EMPTY);
+static MEMBERS:Mutex<[bool;250]>=Mutex::new([false;250]);
+
+pub fn reset_channel() {
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        *MAIL.lock()=EMPTY;
+        MEMBERS.lock().fill(false);
+    });
+}
+
+pub fn bind_channel(tid:usize) {
+    if let Some(member)=MEMBERS.lock().get_mut(tid) {*member=true;}
+}
+
+pub fn channel_active(tid:usize)->bool {
+    MEMBERS.lock().get(tid)==Some(&true) && crate::shell::channel_active()
+}
 
 pub fn send(sender: u8, msg: &[u8]) -> Option<usize> {
-    if msg.is_empty() || msg.len() > 63 || !printable(msg) { return None; }
+    if !channel_active(sender as usize) || msg.is_empty() || msg.len() > 63 || !printable(msg) { return None; }
     let mut q = MAIL.lock();
     if q.count == q.messages.len() { return None; }
     let tail = (q.head + q.count) % q.messages.len();
@@ -72,7 +90,8 @@ pub fn send(sender: u8, msg: &[u8]) -> Option<usize> {
     Some(0)
 }
 
-pub fn receive(buf: &mut [u8; 64]) -> Option<usize> {
+pub fn receive(tid:usize, buf: &mut [u8;64])->Option<usize> {
+    if !channel_active(tid) {return None;}
     let mut q = MAIL.lock();
     if q.count == 0 { return None; }
     let head = q.head;

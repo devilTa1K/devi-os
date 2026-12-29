@@ -3,6 +3,7 @@ build-error.txt
 build-error.txt
 src/auth_config.rs
 serial.log
+audit-captures/
 qemu.log
 user/hello/target/
 user/hello/*.elf

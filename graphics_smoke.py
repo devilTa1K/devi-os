@@ -200,7 +200,9 @@ def smoke(exe):
                 keypress(p, ch)
             screen.click(263, 183)
             screen.wait("editor saved", lambda f: files.read_bytes()[19*512:19*512+5] == b"hello")
-            save_png(screen.grab(), "files")
+            saved = screen.wait("editor clean", lambda f: pixel(f, 562, 216) != 0xFFCD75 and
+                                any(pixel(f, x, y) == MINT for x in range(216, 273) for y in range(559, 577)))
+            save_png(saved, "files")
             screen.click(785, 723)
             screen.at(272, 160, 0x90DFED)
             screen.click(358, 254)

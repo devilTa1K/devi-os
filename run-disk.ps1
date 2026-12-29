@@ -47,6 +47,22 @@ try {
     Initialize-GuestImage 'deviltalk-homes.img' 'DT-ADMIN-V1-QEMU' 'DT-STAFF-V1-QEMU'
     $nic = @("-nic", "none")
     if ($Network) { $nic = @("-nic", "user,model=rtl8139") }
+    # Keep the previous host capture before QEMU opens serial.log for writing.
+    $serial = Join-Path $PSScriptRoot 'serial.log'
+    if (Test-Path -LiteralPath $serial) {
+        $previous = Get-Item -LiteralPath $serial
+        if ($previous.PSIsContainer -or ($previous.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Expected a regular serial.log'
+        }
+        if ($previous.Length -gt 0) {
+            $dir = [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot 'audit-captures'))
+            if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected capture directory' }
+            $timestamp = $previous.LastWriteTimeUtc.ToString('yyyyMMdd-HHmmss')
+            $backup = Join-Path $dir.FullName "$timestamp-$([guid]::NewGuid()).log"
+            [IO.File]::Copy($serial, $backup, $false)
+            Write-Host "Previous capture saved to $backup"
+        }
+    }
     & qemu-system-x86_64 @nic -machine pc -vga std -cpu max -smp 1 -no-reboot -serial file:serial.log -drive "format=raw,if=ide,index=0,snapshot=on,file=$boot" -drive "format=raw,if=ide,index=1,file=deviltalk-notes.img" -drive "format=raw,if=ide,index=2,file=deviltalk-files.img" -drive "format=raw,if=ide,index=3,file=deviltalk-homes.img"
     if ($LASTEXITCODE) { throw "QEMU exited with code $LASTEXITCODE" }
 } finally { Pop-Location }

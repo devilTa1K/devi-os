@@ -413,7 +413,19 @@ fn packet_call(num: u64, ptr: u64, len: u64) -> u64 {
         SYS_SEND => crate::services::send(tid, &buf[..n]),
         SYS_OPEN => crate::files::open_reader(tid as usize, &buf[..n]),
         SYS_READ => crate::files::read_chunk(tid as usize, &mut buf),
-        SYS_RECEIVE => crate::services::receive(&mut buf),
+        SYS_RECEIVE => {
+            // A sleeping receiver never holds a queue lock or an open SMAP
+            // window. Revalidate its destination after every scheduling gap.
+            let until=crate::interrupts::ticks().saturating_add(18*12);
+            loop {
+                if !crate::services::channel_active(tid as usize) {break None;}
+                if !crate::scheduler::user_range_ok(ptr,len,true) {return reject(ptr);}
+                if let Some(n)=crate::services::receive(tid as usize,&mut buf) {break Some(n);}
+                if crate::interrupts::ticks()>=until {break None;}
+                x86_64::instructions::interrupts::enable_and_hlt();
+                x86_64::instructions::interrupts::disable();
+            }
+        }
         _ => None,
     };
     let Some(count) = result else {

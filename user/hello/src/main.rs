@@ -338,6 +338,7 @@ pub extern "C" fn _start() -> ! {
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
     let mut buf = [0; 64];
+    hello::print(b"Waiting for message");
     match hello::receive(&mut buf) {
         Some([sender, body @ ..]) => {
             hello::print(b"From thread");

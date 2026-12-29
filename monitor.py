@@ -1,4 +1,4 @@
-"""Offline DevilTalk audit monitor. Train a transition model on a trusted boot."""
+"""Streaming and offline DevilTalk audit monitor. Train a transition model on a trusted boot."""
 import argparse
 from collections import Counter
 import math
@@ -6,7 +6,8 @@ from pathlib import Path
 import runpy
 import struct
 
-launches = runpy.run_path(str(Path(__file__).with_name("check-images.py")))["launches"]
+verifier = runpy.run_path(str(Path(__file__).with_name("check-images.py")))
+launches, Chain = verifier["launches"], verifier["Chain"]
 NAMES = "unknown boot start denied killed grant revoke sandbox auth-fail secret-read bad-pointer exit focus reap image-1 image-2 image-3 image-4 service session files network".split()
 
 
@@ -29,7 +30,7 @@ def symbol(row):
     kind, arg = row[2], row[4]
     # Ignore thread IDs, address values, image hashes, ticks and other high
     # cardinality fields. Keep cause codes, permissions and operations.
-    return kind, arg if kind in (2, 3, 4, 12, 18, 19) else 0
+    return kind, arg if kind in (2, 3, 4, 12, 18, 19, 21) else 0
 
 
 class Model:
@@ -50,13 +51,60 @@ def analyze(rows, model=None):
     for i, row in enumerate(rows):
         seq, tick, kind, tid, arg = row
         name = NAMES[kind] if 0 <= kind < len(NAMES) else f"kind-{kind}"
-        warning = kind in (3, 4, 8, 10) or (kind == 19 and arg == 3)
+        warning = kind in (3, 4, 8, 10) or (kind == 19 and arg == 3) or (kind == 21 and arg == 5)
         score = model.score(rows[i - 1], row) if model and i else None
         if score is not None and score >= 6:
             label = "unusual"
         else:
             label = "review" if warning else ""
         yield seq, tick, f"t{tid}", name, "-" if score is None else f"{score:.2f}", label
+
+
+class Live:
+    """Incremental append reader. Stop on rotation instead of joining boots."""
+    def __init__(self):
+        self.chain = Chain()
+        self.previous = None
+        self.position = 0
+        self.identity = None
+
+    def poll(self, path, model=None):
+        import os
+        with path.open("rb") as source:
+            info = os.fstat(source.fileno())
+            identity = info.st_dev, info.st_ino
+            if self.identity is not None and (identity != self.identity or info.st_size < self.position):
+                raise ValueError("Capture rotated or truncated. Restart for the new boot.")
+            self.identity = identity
+            source.seek(self.position)
+            while True:
+                raw = source.readline(4097)
+                if len(raw) > 4096:
+                    raise ValueError("oversize serial line")
+                if not raw.endswith(b"\n"):
+                    break
+                event, _ = self.chain.accept(raw.decode("ascii"))
+                self.position = source.tell()
+                if event is None:
+                    continue
+                if self.previous is None and event[2] != 1:
+                    raise ValueError("Expected a BOOT event first")
+                adjacent = [self.previous, event] if self.previous else [event]
+                self.previous = event
+                yield list(analyze(adjacent, model))[-1]
+
+
+def follow(path, model):
+    import time
+    live = Live()
+    try:
+        while True:
+            for event in live.poll(path, model):
+                print(*event, flush=True)
+            time.sleep(.25)
+    except KeyboardInterrupt:
+        live.chain.finish()
+        print(live.chain.expected, "complete DT1 entries checked")
 
 
 def gui(path, model):
@@ -110,13 +158,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path, nargs="?", default=Path("serial.log"))
     parser.add_argument("--baseline", type=Path, help="previous trusted DT1 capture")
-    parser.add_argument("--gui", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--gui", action="store_true")
+    modes.add_argument("--follow", action="store_true", help="check new serial records until Ctrl+C")
     args = parser.parse_args()
     try:
         if args.baseline and args.baseline.resolve() == args.log.resolve():
             parser.error("Use a separate baseline capture")
         trained = Model(events(args.baseline)) if args.baseline else None
-        if args.gui:
+        if args.follow:
+            follow(args.log, trained)
+        elif args.gui:
             gui(args.log, trained)
         else:
             rows = events(args.log)
