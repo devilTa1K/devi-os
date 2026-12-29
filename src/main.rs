@@ -39,6 +39,8 @@ mod tree;
 mod files;
 mod rtl;
 mod wan;
+mod web;
+mod page;
 mod history;
 mod shell;
 mod desktop;

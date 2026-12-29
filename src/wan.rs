@@ -157,6 +157,7 @@ impl Link {
         let header = data.windows(4).position(|s| s == b"\r\n\r\n").ok_or(FAILED)?;
         if !data.starts_with(b"HTTP/") { return Err(FAILED); }
         self.result.line(data.split(|&b| b == b'\r').next().unwrap_or_default(), CYAN);
+        self.result.body.extend_from_slice(&data[header+4..]);
         for line in data[header+4..].chunks(27).take(3) { self.result.line(line, WHITE); }
         Ok(())
     }
@@ -194,9 +195,9 @@ use core::{task::Poll, sync::atomic::{AtomicBool, AtomicU64, Ordering::*}};
 use futures_util::task::AtomicWaker;
 use spin::Mutex;
 
-struct Reply { rows:[([u8;27],u8);4], used:usize }
+struct Reply { body:alloc::vec::Vec<u8>, rows:[([u8;27],u8);4], used:usize }
 impl Reply {
-    const fn new()->Self { Self {rows:[([0;27],0);4],used:0} }
+    const fn new()->Self { Self {body:alloc::vec::Vec::new(),rows:[([0;27],0);4],used:0} }
     fn line(&mut self,bytes:&[u8],color:u8) {
         if self.used==4 {return;}
         let n=bytes.len().min(27);
@@ -212,7 +213,7 @@ impl Reply {
     }
 }
 
-struct Job {cmd:&'static [u8], data:[u8;64], len:usize, epoch:u64, sequence:u64}
+struct Job {web:bool, cmd:&'static [u8], data:[u8;64], len:usize, epoch:u64, sequence:u64}
 static QUEUE:Mutex<Option<Job>>=Mutex::new(None);
 static LAST:Mutex<Reply>=Mutex::new(Reply::new());
 static BUSY:AtomicBool=AtomicBool::new(false);
@@ -225,6 +226,7 @@ pub fn on_tick() { if BUSY.load(Relaxed) { WAKE.wake(); } }
 pub fn new_command() { COMMAND.fetch_add(1,Relaxed); }
 
 pub fn disable() {
+    crate::web::clear();
     CARD.lock().enabled=false;
     DHCP.store(false,Release);
     EPOCH.fetch_add(1,AcqRel);
@@ -257,10 +259,16 @@ pub async fn worker() {
                 Err(e)=>{let mut r=Reply::new();r.line(e,RED);r}
             };
             // Avoid overwriting a newer command, including a password prompt.
-            if job.sequence==COMMAND.load(Relaxed) && !crate::shell::auth_prompt() {
-                response.show();
+            if job.web {
+                let status=&response.rows[0].0;
+                let len=status.iter().position(|&c|c==0).unwrap_or(status.len());
+                crate::web::finish(&status[..len],&response.body);
+            } else {
+                if job.sequence==COMMAND.load(Relaxed) && !crate::shell::auth_prompt() {
+                    response.show();
+                }
+                *LAST.lock()=response;
             }
-            *LAST.lock()=response;
         }
         BUSY.store(false,Release);
     }
@@ -305,11 +313,21 @@ pub fn command(cmd: &[u8], arg: &[u8], operator: bool) {
         else {LAST.lock().show();}
         return;
     }
-    if BUSY.swap(true,AcqRel) {out(b"one request at a time",RED);return;}
+    match submit(cmd,arg,false) {
+        Ok(())=>out(b"pending - use reply",WHITE),
+        Err(e)=>out(e,RED),
+    }
+}
+
+pub fn submit(cmd:&[u8],arg:&[u8],web:bool)->Result<()> {
+    if arg.len()>64 {return Err(INVALID);}
+    if !crate::shell::operator_active() {return Err(b"operator only: login");}
+    if !CARD.lock().enabled {return Err(b"run wan on in Terminal");}
+    if BUSY.swap(true,AcqRel) {return Err(b"one request at a time");}
     let cmd:&'static [u8]=match cmd {b"udp"=>b"udp",b"get"=>b"get",b"dhcp"=>b"dhcp",_=>b"resolve"};
-    let mut job=Job{cmd,data:[0;64],len:arg.len(),epoch:EPOCH.load(Acquire),sequence:COMMAND.load(Relaxed)};
+    let mut job=Job{web,cmd,data:[0;64],len:arg.len(),epoch:EPOCH.load(Acquire),sequence:COMMAND.load(Relaxed)};
     job.data[..arg.len()].copy_from_slice(arg);
     *QUEUE.lock()=Some(job);
-    out(b"pending - use reply",WHITE);
     WAKE.wake();
+    Ok(())
 }

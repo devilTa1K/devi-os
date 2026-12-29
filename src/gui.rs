@@ -9,8 +9,8 @@ const MUTED:Color=0xa4b6cc;
 const SURFACE:Color=0x121e30;
 const PANEL:Color=0x203047;
 const MINT:Color=0x62eed3;
-const ACCENT:[Color;COUNT]=[MINT,0x89bbff,0xffcd75,0xff907d,0xb4a1ff,0x67dfaf,0xf7bb67,0x90dfed];
-const NAME:[&[u8];COUNT]=[b"Workspace",b"Terminal",b"Notes",b"Calculator",b"System",b"Audit",b"Files",b"Settings"];
+const ACCENT:[Color;COUNT]=[MINT,0x89bbff,0xffcd75,0xff907d,0xb4a1ff,0x67dfaf,0xf7bb67,0x90dfed,0x9ed49b];
+const NAME:[&[u8];COUNT]=[b"Workspace",b"Terminal",b"Notes",b"Calculator",b"System",b"Audit",b"Files",b"Settings",b"Web"];
 const KEYS:&[u8;18]=b"C%</789*456-123+0=";
 static FRAME:Mutex<Canvas>=Mutex::new(Canvas([0;W*H]));
 use crate::files::browser::Browser;
@@ -78,6 +78,13 @@ fn icon(c:&mut Canvas,id:usize,x:i32,y:i32) {
         SYSTEM => for (i,h) in [9,18,13,24].iter().enumerate() {
             c.round(x+9+i as i32*7,y+33-*h,4,*h,2,dark);
         },
+        WEB => {
+            c.round(x+7,y+7,28,28,14,dark);
+            c.round(x+10,y+10,22,22,11,col);
+            c.round(x+15,y+8,12,26,6,dark);
+            c.round(x+17,y+10,8,22,4,col);
+            for v in [16,25] {c.fill(x+9,y+v,24,2,dark);}
+        }
         FILES => {
             c.round(x+7,y+10,14,9,3,dark);
             c.round(x+7,y+14,28,18,3,dark);
@@ -172,6 +179,7 @@ impl Ui {
         }
         match self.windows.focus() {
             Some(TERM)=>return false,
+            Some(WEB)=>crate::web::key(c),
             Some(FILES)=>BROWSER.lock().key(c),
             Some(SETTINGS) if matches!(c,'1'..='3')=>self.setting(c as usize-'1' as usize),
             Some(CALC) if c.is_ascii()=>self.calc(c as u8),
@@ -187,7 +195,7 @@ impl Ui {
             _=>match c.to_ascii_lowercase() {
                 '1'|'h'=>self.launch(HOME), '2'|'s'=>self.launch(SYSTEM),
                 '3'|'a'=>self.launch(AUDIT), 'c'=>self.launch(CALC),
-                'f'=>self.launch(FILES),'p'=>self.launch(SETTINGS),
+                'w'=>self.launch(WEB),'f'=>self.launch(FILES),'p'=>self.launch(SETTINGS),
                 't'=>self.launch(TERM), 'n'=>self.launch(NOTES), _=>{}
             }
         }
@@ -229,6 +237,7 @@ impl Ui {
         if u>=r.w-21 && v>=r.h-21 { self.windows.begin(id,x,y,true); return; }
         let (u,v)=(u-(r.w-DEFAULT[id].w)/2,v-(r.h-DEFAULT[id].h)/2);
         match id {
+            WEB=>crate::web::press(u,v),
             FILES=>BROWSER.lock().press(u,v),
             SETTINGS=>{
                 for i in 0..3 {
@@ -349,8 +358,9 @@ impl Ui {
                     let label=NAME[i+1];
                     c.text(u+82-label.len() as i32*5,v+77,label,INK);
                 }
-                c.text(x+23,y+349,b"Right-click: menu   Esc: terminal   P: settings",MUTED);
+                c.text(x+23,y+349,b"Esc: terminal   F: files   P: settings   W: web",MUTED);
             }
+            WEB=>crate::web::draw(c,x,y),
             FILES=>BROWSER.lock().draw(c,x,y),
             SETTINGS=>{
                 c.text(x+24,y+53,b"DESKTOP    /    CURRENT BOOT",MUTED);
@@ -470,8 +480,8 @@ impl Ui {
         for &id in &self.windows.order {
             if self.windows.items[id].visible() {self.window(c,id);}
         }
-        c.round(DOCK-8,691,640,71,20,0x32435a);
-        c.round(DOCK-7,692,638,69,19,0x111c2d);
+        c.round(DOCK-8,691,718,71,20,0x32435a);
+        c.round(DOCK-7,692,716,69,19,0x111c2d);
         for id in 0..COUNT {
             let x=DOCK+id as i32*78;
             if self.windows.focus()==Some(id) { c.round(x+7,697,64,56,13,0x31435d); }

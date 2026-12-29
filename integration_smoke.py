@@ -188,6 +188,27 @@ def network(folder):
             start = (1 << 20) + 35*512
             assert image[start:start+5] == b"staff"
             print("PASS: persistent separate operator and analyst homes")
+            from graphics_smoke import Desktop, pixel, save_png
+            with boot(folder, "qemu-system-x86_64", 8, files=True, network=True) as p:
+                check(p, "login", "enter passphrase")
+                for digit in password:
+                    keypress(p, digit)
+                expect(p, "*" * len(password), timeout=8)
+                keypress(p, "ret")
+                expect(p, "operator: 5 minute session", timeout=160)
+                check(p, "wan on", "RTL8139 on")
+                enter(p, "desk")
+                screen = Desktop(p, folder)
+                screen.at(254, 186, 0x62EED3)
+                keypress(p, "w")
+                screen.at(188, 115, 0x9ED49B)
+                for c in f"10.0.2.2 {http.server_address[1]} /test":
+                    keypress(p, {" ": "spc", ".": "dot", "/": "slash"}.get(c,c))
+                keypress(p, "ret")
+                response = screen.wait("HTTP body in Web", lambda f: any(
+                    pixel(f,x,y)==0xF1F5FD for x in range(192,312) for y in range(245,263)))
+                save_png(response, "web")
+                print("PASS: graphical HTTP reader received local response")
         finally:
             udp.shutdown()
             http.shutdown()
