@@ -87,6 +87,45 @@ Reboot and try `cat /projects/readme` and `cat /saved`. Both should print `hello
 
 For a disposable session, run `.\build-user.ps1` followed by `cargo run`. In this mode notes and files disappear on reboot. QEMU replaces serial.log at startup, so save useful captures before rebooting.
 
+## Search and HTTPS text previews
+
+Start the optional helper in a separate Windows PowerShell from the repository root.
+It uses Python 3.9+ and the standard library. Keep it running during browsing.
+
+```powershell
+python .\web_bridge.py
+```
+
+Boot with `.\run-disk.ps1 -Network -LargeFiles`, then enter `login`, your operator
+passphrase, `wan on` and `desk`. Open Web. Use Clear between tests.
+
+| Input | Action | Expected preview |
+|---|---|---|
+| `https://example.com` | Go | Example Domain via Windows |
+| `operating system` | Search | Wikipedia titles and snippets |
+| `?operating system` | Enter | Same search using the keyboard |
+| `wiki Operating system` | Go | Wikipedia article text |
+| `https://localhost` | Go | Refused by the helper |
+| `example.com` | Go | Direct unencrypted HTTP without the helper |
+
+Editing clears the previous response. Try editing a query while it loads and check
+that stale text stays hidden. Wait for the outstanding request before submitting again.
+Search accepts up to 63 ASCII characters. URLs accept 64. Use the exact title
+for article previews. Results are text only. Redirects and scripts are disabled.
+
+Windows verifies the remote HTTPS certificate. The guest connects over **unencrypted
+HTTP** to the QEMU host alias 10.0.2.2 on port 8765. The helper listens on loopback
+and other local programs can reach it. Use only public queries and pages. Never enter
+passwords, tokens or private data. Search terms go to English Wikipedia. The status
+line reports the helper response for bridged requests. The default hosts are
+en.wikipedia.org, example.com, example.org, www.rust-lang.org and doc.rust-lang.org.
+To trust another public hostname, restart with `python .\web_bridge.py --allow www.python.org`.
+Stop with Ctrl+C. Native TLS and general web search remain future work.
+
+Run `python -m unittest -v test_web_bridge` for offline helper tests. Test the
+address parser with `rustc --edition 2021 --test src/reader.rs -o reader-tests.exe`
+and `.\reader-tests.exe` in PowerShell.
+
 ## External networking
 
 Start `.\run-disk.ps1 -Network` to attach a QEMU RTL8139 adapter with user-mode NAT. Without the switch the launcher uses `-nic none`. Networking starts disabled even with the adapter attached. Use only trusted test services. NAT can reach host services, and HTTP, DNS and UDP here are unencrypted.
@@ -110,7 +149,7 @@ logout
 
 Look for HTTP status 200, the text and increasing packet counters. The default guest configuration uses fixed IPv4 10.0.2.15/24, gateway and host alias 10.0.2.2, and DNS proxy 10.0.2.3. Use `resolve HOST` for a DNS A lookup, `get HOST [PORT] [/path]` for an HTTP/1.0 preview and `udp HOST PORT MESSAGE` for one request and reply. Requests run on the executor with an approximately eight-second deadline. Only one can run at a time. Type `reply` to inspect a pending request or the last terminal result after another command. Use `dhcp` for dynamic addressing. A successful DHCP command switches subsequent requests to acquiring a fresh lease. `wan on` selects static configuration again. `wan off` cancels pending traffic.
 
-Before stopping the test server, enable `wan on`, open `desk`, select Web and enter `10.0.2.2 8080 /test.txt`. Press Enter or Go. Use separate spaces for the host, numeric port and path. HTTP reads at most 4096 bytes including headers. The terminal previews 81 body bytes. Web offers four pages of 64 × 16 characters, omits markup and suppresses simple script and style blocks. There is no HTTPS, redirect handling, cookie store, form submission, active content or general application socket API. Stop the test server with Ctrl+C when done. The separate `net local` test stays inside the kernel.
+Before stopping the test server, enable `wan on`, open `desk`, select Web and enter `10.0.2.2 8080 /test.txt`. Press Enter or Go. Use separate spaces for the host, numeric port and path. HTTP reads at most 4096 bytes including headers. The terminal previews 81 body bytes. Web offers four pages of 64 × 16 characters, omits markup and suppresses simple script and style blocks. Direct guest requests have no native TLS, redirect handling, cookie store, form submission, active content or general application socket API. Stop the test server with Ctrl+C when done. The separate `net local` test stays inside the kernel.
 
 Logout or an expired session disables further external requests. File commits and network results record event codes in the audit chain without filenames or payloads. The general files and notes are shared. Keep private data out of both.
 

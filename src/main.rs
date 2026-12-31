@@ -41,6 +41,7 @@ mod rtl;
 mod wan;
 mod web;
 mod page;
+mod reader;
 mod history;
 mod shell;
 mod desktop;
@@ -347,39 +348,3 @@ fn panic(_info: &PanicInfo) -> ! {
     desktop::close();
     loop {}
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

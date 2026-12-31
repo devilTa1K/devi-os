@@ -213,7 +213,7 @@ impl Reply {
     }
 }
 
-struct Job {web:bool, cmd:&'static [u8], data:[u8;64], len:usize, epoch:u64, sequence:u64}
+struct Job {web:bool, cmd:&'static [u8], data:[u8;crate::reader::LIMIT], len:usize, epoch:u64, sequence:u64}
 static QUEUE:Mutex<Option<Job>>=Mutex::new(None);
 static LAST:Mutex<Reply>=Mutex::new(Reply::new());
 static BUSY:AtomicBool=AtomicBool::new(false);
@@ -320,12 +320,12 @@ pub fn command(cmd: &[u8], arg: &[u8], operator: bool) {
 }
 
 pub fn submit(cmd:&[u8],arg:&[u8],web:bool)->Result<()> {
-    if arg.len()>64 {return Err(INVALID);}
+    if arg.len()>crate::reader::LIMIT || (!web && arg.len()>64) {return Err(INVALID);}
     if !crate::shell::operator_active() {return Err(b"operator only: login");}
     if !CARD.lock().enabled {return Err(b"run wan on in Terminal");}
     if BUSY.swap(true,AcqRel) {return Err(b"one request at a time");}
     let cmd:&'static [u8]=match cmd {b"udp"=>b"udp",b"get"=>b"get",b"dhcp"=>b"dhcp",_=>b"resolve"};
-    let mut job=Job{web,cmd,data:[0;64],len:arg.len(),epoch:EPOCH.load(Acquire),sequence:COMMAND.load(Relaxed)};
+    let mut job=Job{web,cmd,data:[0;crate::reader::LIMIT],len:arg.len(),epoch:EPOCH.load(Acquire),sequence:COMMAND.load(Relaxed)};
     job.data[..arg.len()].copy_from_slice(arg);
     *QUEUE.lock()=Some(job);
     WAKE.wake();
