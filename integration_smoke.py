@@ -225,7 +225,7 @@ def network(folder):
             assert image[start:start+5] == b"staff"
             print("PASS: persistent separate operator and analyst homes")
             from graphics_smoke import Desktop, pixel, save_png
-            with boot(folder, "qemu-system-x86_64", 8, files=True, network=True) as p:
+            with boot(folder, "qemu-system-x86_64", 8, files=True, network=True, allow_restart=True) as p:
                 check(p, "login", "enter passphrase")
                 for digit in password:
                     keypress(p, digit)
@@ -242,9 +242,89 @@ def network(folder):
                     keypress(p, {" ": "spc", ".": "dot", "/": "slash"}.get(c,c))
                 keypress(p, "ret")
                 response = screen.wait("HTTP body in Web", lambda f: any(
-                    pixel(f,x,y)==0xF1F5FD for x in range(192,312) for y in range(245,263)))
+                    pixel(f,x,y)==0xF1F5FD for x in range(192,312) for y in range(252,270)))
                 save_png(response, "web")
                 print("PASS: graphical HTTP reader received local response")
+                # Use the production loopback handler, replacing only the public HTTPS sites.
+                from unittest.mock import patch
+                import web_bridge as bridge
+                import json
+                from graphics_smoke import MINT
+                def fixture(host, path):
+                    if host == bridge.WIKI and path.startswith("/w/api.php?"):
+                        return "application/json", json.dumps({"query": {"search": [
+                            {"title": "Rust", "snippet": "Programming language"}]}})
+                    if host == bridge.WIKI and path == "/wiki/Rust":
+                        return "text/html", "<h1>Rust article</h1><p>Example text</p>"
+                    if host == "html.duckduckgo.com":
+                        return "text/html", '<a class="result__a" href="https://example.org/">Rust</a>'
+                    raise AssertionError((host, path))
+
+                def painted(y, color):
+                    return lambda f: any(pixel(f, x, row) == color for row in range(y, y+18)
+                                         for x in range(192, 297))
+
+                with bridge.HTTPServer(("127.0.0.1", bridge.PORT), bridge.Handler) as helper, \
+                        patch.object(bridge, "fetch", side_effect=fixture) as calls:
+                    helper.allowed = bridge.DEFAULTS
+                    threading.Thread(target=helper.serve_forever, daemon=True).start()
+                    try:
+                        screen.click(390, 225)  # clear
+                        for ch in "rust":
+                            keypress(p, ch)
+                        screen.click(706, 225)  # Wiki
+                        screen.wait("clickable Wikipedia title", painted(306, MINT))
+                        screen.click(235, 314)
+                        screen.wait("opened article", lambda f: calls.call_count >= 2 and
+                                    painted(270, 0xF1F5FD)(f) and not painted(306, MINT)(f))
+                        screen.click(462, 225)  # star
+                        screen.click(198, 225)  # back
+                        screen.wait("back to search", painted(306, MINT))
+                        screen.click(460, 153)  # tab 2
+                        screen.click(538, 225)  # saved
+                        screen.wait("bookmark", painted(252, MINT))
+                        screen.click(390, 225)
+                        for ch in "rust":
+                            keypress(p, ch)
+                        screen.click(800, 225)
+                        screen.wait("web search", lambda f: calls.call_count >= 4 and painted(288, MINT)(f))
+                        screen.click(260, 153)
+                        screen.wait("preserved first tab", painted(306, MINT))
+                        screen.click(245, 225)
+                        screen.wait("forward", lambda f: calls.call_count >= 5 and painted(270, 0xF1F5FD)(f))
+                        screen.click(309, 225)
+                        screen.wait("reload", lambda f: calls.call_count >= 6 and painted(270, 0xF1F5FD)(f))
+                        print("PASS: Web search, wiki link, back, saved, tab, forward and reload")
+                    finally:
+                        helper.shutdown()
+
+                # Only the disposable CI guest. Confirm a warm reset through
+                # a fresh VGA banner and login, then verify ACPI power off.
+                from smoke import keyboard_ready
+                import time
+                screen.click(800, 18)
+                screen.at(622, 130, 0x203047)
+                screen.click(875, 142)
+                screen.button(True)
+                time.sleep(1)
+                screen.button(False)
+                expect(p, "shell ready", timeout=45)
+                keyboard_ready(p)
+                check(p, "wan", "RTL8139 off")
+                check(p, "login", "enter passphrase")
+                for digit in password:
+                    keypress(p, digit)
+                expect(p, "*" * len(password), timeout=8)
+                keypress(p, "ret")
+                expect(p, "operator: 5 minute session", timeout=160)
+                enter(p, "desk")
+                screen.at(254, 186, 0x62EED3)
+                screen.click(800, 18)
+                screen.at(622, 130, 0x203047)
+                screen.click(702, 142)
+                screen.button(True)
+                assert p.wait(timeout=12) == 0
+                print("PASS: operator restart, fresh login and ACPI shutdown")
         finally:
             udp.shutdown()
             http.shutdown()

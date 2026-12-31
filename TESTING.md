@@ -24,7 +24,7 @@ git pull --ff-only origin deviltalk/m1-process-audit
 .\run-disk.ps1 -Network -LargeFiles
 ```
 
-Both switches are optional. Omitting `-Network` leaves the virtual adapter disconnected. Omitting `-LargeFiles` opens the original V1 shared disk. To prepare the disk files without compiling or booting, add `-PrepareOnly`.
+These switches are optional. Add `-AllowRestart` for in-place guest restarts. Without it, QEMU exits on a reset, including when you select Restart. Omitting `-Network` leaves the virtual adapter disconnected. Omitting `-LargeFiles` opens the original V1 shared disk. To prepare the disk files without compiling or booting, add `-PrepareOnly`.
 
 At the shell type `desk`. The dock opens nine windows. Right-click anywhere for Workspace. Press Esc to focus Terminal. The scheduler uses roughly 3.4 ms turns and gives a waiting input event the next turn without resetting the normal rotation. Ordinary terminal typing redraws the input row. From Workspace use F for Files, P for Settings and W for Web.
 
@@ -33,9 +33,17 @@ At the shell type `desk`. The dock opens nine windows. Right-click anywhere for 
 | Files → New file → type `demo` → Enter | The editor opens an empty shared file. Type text and click Save or press Tab. Use Back to return to the root. Run `cat /demo` in Terminal. |
 | Files → New folder | Enter a name to create and enter a directory. Use Up to go to its parent. Each page shows nine entries. Keys 1–9 open an entry, N creates a file and D creates a folder. |
 | Edit an existing file | Left, Right and End move the caret. Enter inserts a newline. A modified file must be saved or explicitly discarded. A newer filesystem generation blocks a stale save. The editor supports printable ASCII and line feeds. Use `dump` for binary files. |
-| Settings | Toggle the plain background, double pointer speed or a bright yellow cursor. Changes last for this boot. Try the plain background first on slower laptops. |
+| Settings | Use keys 1 through 5 for low-detail mode, pointer speed, pointer color, light theme and wallpaper selection. Press G, enter six RGB hex digits and press Enter to generate a custom gradient wallpaper. Space cancels. Changes last for this boot. Try the plain background first on slower laptops. |
 | System → Processes | See live IDs, applications and capability masks. Click Next or First to page. Use `kill ID` in Terminal only for a process you intend to stop. |
 | Web | Sign in as operator, enable `wan on` and use the HTTP test below. The reader displays bounded text and runs no scripts. |
+
+## Desktop controls
+
+- **Start** opens all nine applications. The dock marks open apps. **Running** switches to any open window, including minimized windows.
+- **Alerts** lists recent audit records. Select the panel to open Audit. Select the clock for the current month. Time follows the QEMU hardware clock, typically UTC.
+- **System** samples busy time every 288 timer interrupts by counting ticks outside the two kernel idle loops. It estimates guest activity, including the demo workloads. RAM figures use usable boot memory minus free frames. The heap is included in RAM usage.
+- **Power** requires an operator session. Save changes in Notes and Files before using it. Click the same action twice within five seconds. Unsaved terminal work and session-only browser data will be lost. This only controls the QEMU guest.
+- Use `python -m unittest -v test_desktop test_web_bridge` for the Rust UI and Python bridge tests. The Rust tests need host rustc. The graphical and network CI jobs use temporary QEMU disks.
 
 ## Storage choices and account boundaries
 
@@ -102,11 +110,17 @@ passphrase, `wan on` and `desk`. Open Web. Use Clear between tests.
 | Input | Action | Expected preview |
 |---|---|---|
 | `https://example.com` | Go | Example Domain via Windows |
-| `operating system` | Search | Wikipedia titles and snippets |
-| `?operating system` | Enter | Same search using the keyboard |
+| `operating system` | Wiki | Wikipedia titles and snippets |
+| `rust language` | Search | DuckDuckGo HTML results when available |
+| `!rust language` | Enter | Keyboard shortcut for web search |
+| `?operating system` | Enter | Wikipedia search using the keyboard |
 | `wiki Operating system` | Go | Wikipedia article text |
 | `https://localhost` | Go | Refused by the helper |
 | `example.com` | Go | Direct unencrypted HTTP without the helper |
+
+Click a mint title to follow a link. Each of three tabs retains a page and up to 12 navigation entries. The x resets its slot. Back and Forward request the selected page again. Reload repeats the current request. Star toggles one of 12 shared bookmarks. Saved and History list clickable entries. These controls are session-only. Logout and WAN shutdown clear browser data.
+
+Only the optional helper returns interactive links. Ordinary HTTP remains a text preview. Search terms prefixed by ! go to DuckDuckGo. The provider can throttle or block automated searches. Web results can list sites outside your allowlist. Review a hostname before adding it with --allow. The helper stores up to 128 long URLs as short references until it closes or evicts them. A bookmark with an expired reference requires a new search.
 
 Editing clears the previous response. Try editing a query while it loads and check
 that stale text stays hidden. Wait for the outstanding request before submitting again.
@@ -116,11 +130,11 @@ for article previews. Results are text only. Redirects and scripts are disabled.
 Windows verifies the remote HTTPS certificate. The guest connects over **unencrypted
 HTTP** to the QEMU host alias 10.0.2.2 on port 8765. The helper listens on loopback
 and other local programs can reach it. Use only public queries and pages. Never enter
-passwords, tokens or private data. Search terms go to English Wikipedia. The status
+passwords, tokens or private data. Wiki terms go to English Wikipedia. The status
 line reports the helper response for bridged requests. The default hosts are
 en.wikipedia.org, example.com, example.org, www.rust-lang.org and doc.rust-lang.org.
 To trust another public hostname, restart with `python .\web_bridge.py --allow www.python.org`.
-Stop with Ctrl+C. Native TLS and general web search remain future work.
+Stop with Ctrl+C. TLS still terminates on the host.
 
 Run `python -m unittest -v test_web_bridge` for offline helper tests. Test the
 address parser with `rustc --edition 2021 --test src/reader.rs -o reader-tests.exe`

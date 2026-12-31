@@ -215,6 +215,9 @@ def smoke(exe):
             screen.at(5, 500, 0x132338)
             screen.click(324, 462)
             screen.at(5, 37, ((7*244 + 33*12)//256 << 16 | (51*244 + 151*12)//256 << 8 | (71*244 + 133*12)//256))
+            for key in ("g", "f", "f", "0", "0", "0", "0", "ret"):
+                keypress(p, key)
+            screen.at(5, 37, ((80*244 + 255*12)//256)<<16)
             screen.click(68, 20)
             screen.at(20, 140, 0x121E30)
             screen.click(124, 463)

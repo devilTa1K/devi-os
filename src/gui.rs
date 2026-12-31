@@ -106,7 +106,7 @@ fn icon(c:&mut Canvas,id:usize,x:i32,y:i32) {
 struct Ui {
     windows:Windows,
     panel:u8, confirm:u8, deadline:u64, date:Option<crate::calendar::Date>,
-    light:bool, wallpaper:u8,
+    light:bool, wallpaper:u8, custom:u32, hex:[u8;6], digits:Option<usize>,
     plain:bool, fast:bool, bright:bool, tasks:bool, first:usize,
     x:i32, y:i32, buttons:u8,
     slot:u8, note:[u8;64], len:usize, dirty:bool, notice:&'static [u8],
@@ -114,7 +114,7 @@ struct Ui {
 }
 impl Ui {
     const fn new()->Self {
-        Self{windows:Windows::new(),panel:0,confirm:0,deadline:0,date:None,light:false,wallpaper:0,plain:false,fast:false,bright:false,tasks:false,first:0,x:512,y:384,buttons:0,slot:0,note:[0;64],len:0,
+        Self{windows:Windows::new(),panel:0,confirm:0,deadline:0,date:None,light:false,wallpaper:0,custom:0,hex:[0;6],digits:None,plain:false,fast:false,bright:false,tasks:false,first:0,x:512,y:384,buttons:0,slot:0,note:[0;64],len:0,
             dirty:false,notice:b"",expression:[0;28],count:0,result:false,error:false}
     }
 
@@ -180,6 +180,24 @@ impl Ui {
             self.windows.end();
             self.launch(TERM);
             return !terminal;
+        }
+        if self.windows.focus()==Some(SETTINGS) {
+            if let Some(n)=self.digits {
+                match c {
+                    '\u{8}'=>self.digits=Some(n.saturating_sub(1)),
+                    '\n' if n==6=>{
+                        if let Ok(rgb)=u32::from_str_radix(core::str::from_utf8(&self.hex).unwrap_or(""),16) {
+                            self.custom=rgb; self.wallpaper=3; self.plain=false;
+                        }
+                        self.digits=None;
+                    }
+                    ' '=>self.digits=None,
+                    _ if n<6 && c.is_ascii_hexdigit()=>{self.hex[n]=c as u8;self.digits=Some(n+1);}
+                    _=>{}
+                }
+                return true;
+            }
+            if c=='#' || c=='g' {self.digits=Some(0);return true;}
         }
         match self.windows.focus() {
             Some(TERM)=>return false,
@@ -376,7 +394,7 @@ impl Ui {
                     (b"Double pointer speed",self.fast),
                     (b"Bright yellow pointer",self.bright),
                     (b"Light desktop",self.light),
-                    (match self.wallpaper {1=>&b"Wallpaper / Lagoon"[..],2=>b"Wallpaper / Violet",_=>b"Wallpaper / Dusk"}, self.wallpaper!=0)
+                    (match self.wallpaper {1=>&b"Wallpaper / Lagoon"[..],2=>b"Wallpaper / Violet",3=>b"Wallpaper / Custom",_=>b"Wallpaper / Dusk"}, self.wallpaper!=0)
                 ].iter().enumerate() {
                     let v=y+84+i as i32*54;
                     c.round(x+22,v,480,48,11,PANEL);
@@ -385,7 +403,11 @@ impl Ui {
                     c.round(x+418,v+9,64,30,14,if *enabled {MINT} else {0x44516a});
                     c.round(x+if *enabled {454} else {422},v+13,22,22,10,SURFACE);
                 }
-                c.text(x+25,y+354,b"1-4: toggle     5: cycle wallpaper",MUTED);
+                if let Some(n)=self.digits {
+                    c.text(x+25,y+354,b"RGB #",MUTED);
+                    c.text(x+75,y+354,&self.hex[..n],INK);
+                    c.text(x+165,y+354,b"Enter applies / Space cancels",MUTED);
+                } else {c.text(x+25,y+354,b"1-4 toggle   5 cycle   G custom RGB",MUTED);}
             }
             TERM=>terminal(c,x,y),
             CALC=>{
@@ -478,7 +500,7 @@ impl Ui {
         if self.plain { c.fill(0,0,1024,768,0x132338); }
         else if self.wallpaper==0 {wallpaper(c);}
         else {
-            let (a,b)=if self.wallpaper==1 {(0x073347,0x219785)}else{(0x181839,0x875493)};
+            let (a,b)=if self.wallpaper==3 {(blend(self.custom,0x000000,175),self.custom)}else if self.wallpaper==1 {(0x073347,0x219785)}else{(0x181839,0x875493)};
             for y in 0..768 {c.fill(0,y,1024,1,blend(a,b,(y/3) as u32));}
             for i in 0..7 {
                 let d=480-i*58;

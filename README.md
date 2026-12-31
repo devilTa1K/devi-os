@@ -18,7 +18,7 @@ These unedited QEMU screenshots come from the automated graphical tests.
 
 The QEMU Standard VGA desktop runs at 1024 × 768 with a PS/2 mouse. Right-click for the workspace menu, click the dock to switch windows, drag a title bar to move a window, and pull its lower-right grip to resize it. Press Esc to focus Terminal. See the [desktop walkthrough](TESTING.md#graphical-desktop) for keyboard shortcuts and the QEMU screen test.
 
-The nine built-in windows are Workspace, Terminal, Notes, Calculator, System, Audit, Files, Settings and Web. Files edits shared text. Settings adjusts the background and pointer. Web previews unencrypted HTTP text. System lists live processes. These are kernel UI components. Terminal still launches the isolated ring-3 programs with `run <name>`. The graphics driver exposes no user-mode framebuffer. The bitmap font is derived from DejaVu Sans Mono and carries its [own license](FONT-LICENSE.txt).
+The nine built-in windows are Workspace, Terminal, Notes, Calculator, System, Audit, Files, Settings and Web. Files edits shared text. Settings controls wallpapers, light mode and the pointer. Web supports three tabs, session bookmarks, history and [optional host-assisted search and HTTPS previews](TESTING.md#search-and-https-text-previews). Direct guest HTTP is unencrypted. System shows CPU and RAM estimates and live processes. [Desktop controls](TESTING.md#desktop-controls) include Start, Running, Alerts, calendar and QEMU power actions. These are kernel UI components. Terminal still launches the isolated ring-3 programs with `run <name>`. The graphics driver exposes no user-mode framebuffer. The bitmap font is derived from DejaVu Sans Mono and carries its [own license](FONT-LICENSE.txt).
 
 ## What works today
 
