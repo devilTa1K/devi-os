@@ -215,7 +215,7 @@ fn run(line: &[u8]) {
         b"uptime" => out(&label_num(b"ticks: ", crate::interrupts::ticks()), CYAN),
         b"help2" => {
             out(b"login logout whoami uptime", WHITE);
-            out(b"net wan fshelp leaktest", WHITE);
+            out(b"net wan fshelp dpm store", WHITE);
             out(b"admin: tamper repair forge", GRAY);
             out(b"smaptest overflow: halt", RED);
         }
@@ -258,6 +258,8 @@ fn run(line: &[u8]) {
         }
         b"smaptest" => smaptest(),
         b"overflow" => overflow(),
+        b"dpm" => crate::dpm::command(arg),
+        b"store" => crate::gui::open_store(),
         b"run" => run_program(arg),
         b"mem" => mem_command(),
         b"mem2" => mem2_command(),
@@ -567,7 +569,12 @@ pub(crate) fn run_program(arg: &[u8]) {
     let p = match crate::programs::find(arg) {
         Some(p) => p,
         None => {
-            out(b"no such program", RED);
+            if operator_active() {
+                match crate::dpm::Name::parse(arg).and_then(|n|crate::dpm::act(b"run",n)) {
+                    Ok(_)=>{},
+                    Err(e)=>out(e,RED),
+                }
+            } else {out(b"no such program", RED);}
             return;
         }
     };
@@ -729,6 +736,7 @@ fn ps_command(arg: &[u8]) {
     for &(tid, index, caps) in page[..3].iter().flatten() {
         let name: &[u8] = match crate::programs::PROGRAMS.get(index as usize) {
             Some(p) => p.name,
+            None if index==crate::dpm::PROCESS => b"disk app",
             None => b"boot",
         };
         let mut line = label_num(b"t", tid as u64);

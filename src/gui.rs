@@ -9,8 +9,8 @@ const MUTED:Color=0xa4b6cc;
 const SURFACE:Color=0x121e30;
 const PANEL:Color=0x203047;
 const MINT:Color=0x62eed3;
-const ACCENT:[Color;COUNT]=[MINT,0x89bbff,0xffcd75,0xff907d,0xb4a1ff,0x67dfaf,0xf7bb67,0x90dfed,0x9ed49b];
-const NAME:[&[u8];COUNT]=[b"Workspace",b"Terminal",b"Notes",b"Calculator",b"System",b"Audit",b"Files",b"Settings",b"Web"];
+const ACCENT:[Color;COUNT]=[MINT,0x89bbff,0xffcd75,0xff907d,0xb4a1ff,0x67dfaf,0xf7bb67,0x90dfed,0x9ed49b,0xffb78c];
+const NAME:[&[u8];COUNT]=[b"Workspace",b"Terminal",b"Notes",b"Calculator",b"System",b"Audit",b"Files",b"Settings",b"Web",b"Devil Store"];
 const KEYS:&[u8;18]=b"C%</789*456-123+0=";
 static FRAME:Mutex<Canvas>=Mutex::new(Canvas([0;W*H]));
 use crate::files::browser::Browser;
@@ -78,6 +78,13 @@ fn icon(c:&mut Canvas,id:usize,x:i32,y:i32) {
         SYSTEM => for (i,h) in [9,18,13,24].iter().enumerate() {
             c.round(x+9+i as i32*7,y+33-*h,4,*h,2,dark);
         },
+        STORE => {
+            c.round(x+8,y+14,26,21,5,dark);
+            c.round(x+14,y+6,14,15,7,dark);
+            c.round(x+17,y+9,8,6,3,col);
+            c.fill(x+15,y+23,12,2,col);
+            c.fill(x+20,y+18,2,12,col);
+        }
         WEB => {
             c.round(x+7,y+7,28,28,14,dark);
             c.round(x+10,y+10,22,22,11,col);
@@ -104,7 +111,7 @@ fn icon(c:&mut Canvas,id:usize,x:i32,y:i32) {
 }
 
 struct Ui {
-    windows:Windows,
+    windows:Windows, store:crate::store::StoreUi,
     panel:u8, confirm:u8, deadline:u64, date:Option<crate::calendar::Date>,
     light:bool, wallpaper:u8, custom:u32, hex:[u8;6], digits:Option<usize>,
     plain:bool, fast:bool, bright:bool, tasks:bool, first:usize,
@@ -114,7 +121,7 @@ struct Ui {
 }
 impl Ui {
     const fn new()->Self {
-        Self{windows:Windows::new(),panel:0,confirm:0,deadline:0,date:None,light:false,wallpaper:0,custom:0,hex:[0;6],digits:None,plain:false,fast:false,bright:false,tasks:false,first:0,x:512,y:384,buttons:0,slot:0,note:[0;64],len:0,
+        Self{windows:Windows::new(),store:crate::store::StoreUi::new(),panel:0,confirm:0,deadline:0,date:None,light:false,wallpaper:0,custom:0,hex:[0;6],digits:None,plain:false,fast:false,bright:false,tasks:false,first:0,x:512,y:384,buttons:0,slot:0,note:[0;64],len:0,
             dirty:false,notice:b"",expression:[0;28],count:0,result:false,error:false}
     }
 
@@ -201,6 +208,7 @@ impl Ui {
         }
         match self.windows.focus() {
             Some(TERM)=>return false,
+            Some(STORE)=>self.store.key(c),
             Some(WEB)=>crate::web::key(c),
             Some(FILES)=>BROWSER.lock().key(c),
             Some(SETTINGS) if matches!(c,'1'..='5')=>self.setting(c as usize-'1' as usize),
@@ -217,7 +225,7 @@ impl Ui {
             _=>match c.to_ascii_lowercase() {
                 '1'|'h'=>self.launch(HOME), '2'|'s'=>self.launch(SYSTEM),
                 '3'|'a'=>self.launch(AUDIT), 'c'=>self.launch(CALC),
-                'w'=>self.launch(WEB),'f'=>self.launch(FILES),'p'=>self.launch(SETTINGS),
+                'd'=>self.launch(STORE),'w'=>self.launch(WEB),'f'=>self.launch(FILES),'p'=>self.launch(SETTINGS),
                 't'=>self.launch(TERM), 'n'=>self.launch(NOTES), _=>{}
             }
         }
@@ -262,6 +270,7 @@ impl Ui {
         if u>=r.w-21 && v>=r.h-21 { self.windows.begin(id,x,y,true); return; }
         let (u,v)=(u-(r.w-DEFAULT[id].w)/2,v-(r.h-DEFAULT[id].h)/2);
         match id {
+            STORE=>if self.store.press(u,v) {self.launch(TERM);},
             WEB=>crate::web::press(u,v),
             FILES=>BROWSER.lock().press(u,v),
             SETTINGS=>{
@@ -383,8 +392,9 @@ impl Ui {
                     let label=NAME[i+1];
                     c.text(u+82-label.len() as i32*5,v+77,label,INK);
                 }
-                c.text(x+23,y+349,b"Start: all apps    F: files   P: settings   W: web",MUTED);
+                c.text(x+23,y+349,b"D: Store    F: files    P: settings    W: web",MUTED);
             }
+            STORE=>self.store.draw(c,x,y),
             WEB=>crate::web::draw(c,x,y),
             FILES=>BROWSER.lock().draw(c,x,y),
             SETTINGS=>{
@@ -452,7 +462,7 @@ impl Ui {
                 let page=crate::scheduler::process_page(self.first);
                 for (i,&(id,p,mask)) in page[..3].iter().flatten().enumerate() {
                     let v=y+99+i as i32*52;
-                    let name=crate::programs::PROGRAMS.get(p as usize).map_or(&b"boot"[..],|p|p.name);
+                    let name=crate::programs::PROGRAMS.get(p as usize).map_or(if p==crate::dpm::PROCESS {&b"disk app"[..]}else{&b"boot"[..]},|p|p.name);
                     c.round(x+22,v,388,42,8,PANEL);
                     c.number(x+30,v+12,id as u64,MINT);
                     c.text(x+114,v+12,name,INK);
@@ -523,8 +533,8 @@ impl Ui {
         for &id in &self.windows.order {
             if self.windows.items[id].visible() {self.window(c,id);}
         }
-        c.round(DOCK-8,691,718,71,20,0x32435a);
-        c.round(DOCK-7,692,716,69,19,0x111c2d);
+        c.round(DOCK-8,691,796,71,20,0x32435a);
+        c.round(DOCK-7,692,794,69,19,0x111c2d);
         for id in 0..COUNT {
             let x=DOCK+id as i32*78;
             if self.windows.focus()==Some(id) { c.round(x+7,697,64,56,13,0x31435d); }
@@ -578,6 +588,13 @@ impl Ui {
             c.0[o..o+width].copy_from_slice(&saved[j*18..j*18+width]);
         }
     }
+}
+
+pub fn open_store() {
+    if !video::start(){crate::shell::out(b"graphics unavailable",crate::RED);return;}
+    let mut ui=UI.lock();
+    ui.launch(STORE);
+    ui.present(true,false,(0,0));
 }
 
 pub fn open() {
@@ -639,7 +656,7 @@ impl Ui {
                 self.launch(((y-52)/49) as usize);
             }
             2 if (440..1000).contains(&x) && (55..410).contains(&y)=>self.launch(AUDIT),
-            3 if (610..1000).contains(&x) && (55..360).contains(&y)=>{
+            3 if (610..1000).contains(&x) && (55..385).contains(&y)=>{
                 let i=((y-55)/33) as usize;
                 if let Some(id)=(0..COUNT).filter(|&j| self.windows.items[j].open).nth(i) {
                     self.launch(id);
@@ -672,7 +689,7 @@ impl Ui {
     fn top_panel(&self,c:&mut Canvas) {
         match self.panel {
             1=>{
-                c.round(12,41,282,463,12,SURFACE);
+                c.round(12,41,282,514,12,SURFACE);
                 for i in 0..COUNT {
                     let y=52+i as i32*49;
                     icon(c,i,24,y+3);
@@ -692,7 +709,7 @@ impl Ui {
                 }
             }
             3=>{
-                c.round(605,43,400,320,12,SURFACE);
+                c.round(605,43,400,351,12,SURFACE);
                 for (i,id) in (0..COUNT).filter(|&j|self.windows.items[j].open).enumerate(){
                     let y=62+i as i32*33;
                     c.text(630,y,NAME[id],INK);

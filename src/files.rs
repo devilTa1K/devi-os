@@ -287,3 +287,36 @@ pub fn read_chunk(tid:usize,buf:&mut [u8;64])->Option<usize> {
     handle.offset+=n;
     Some(n)
 }
+
+// DPM always addresses the operator's root. Never redirect via the shell's cwd.
+// Only the console executor calls these functions, after checking the session.
+pub(crate) fn app_home() -> Result<spin::MutexGuard<'static,Store>> {
+    if !crate::shell::operator_active() {return Err(b"operator only: login");}
+    let s=STORES[1].lock();
+    if !cfg!(feature="notes-disk") || s.generation.is_none() || s.target!=2 {
+        return Err(b"operator disk offline");
+    }
+    Ok(s)
+}
+
+impl Store {
+    pub(crate) fn write_app(&mut self,path:&[u8],payload:Option<&[u8]>)->Result<()> {
+        if !crate::shell::operator_active() || self.target!=2 || self.generation.is_none() {
+            return Err(b"operator disk required");
+        }
+        let existing=self.tree.child(0,path);
+        if let Some(i)=existing {
+            if self.tree.nodes[i].kind!=FILE {return Err(b"name in use");}
+        }
+        if let Some(data)=payload {
+            if data.len()>LEGACY {return Err(b"package too large");}
+            let id=match existing {Some(i)=>i,None=>self.tree.vacant()?};
+            let node=Node::named(0,path,FILE)?;
+            self.stage[..data.len()].copy_from_slice(data);
+            self.change(id,node,Some(data.len()))
+        } else {
+            let id=existing.ok_or(&b"not installed"[..])?;
+            self.change(id,Node::EMPTY,None)
+        }
+    }
+}

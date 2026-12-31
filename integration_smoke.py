@@ -337,5 +337,7 @@ if __name__ == "__main__":
         (root / "test.img").write_bytes(TAG.ljust(1 << 20, b"\0"))
         if sys.argv[1:] == ["--network-ci"]:
             network(root)
+            import store_smoke
+            store_smoke.exercise(root)
         else:
             filesystem(root)

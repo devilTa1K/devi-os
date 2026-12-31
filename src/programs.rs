@@ -1,5 +1,4 @@
-//! Programs compiled into the kernel image. Until there is a disk (M2),
-//! "installing" a program means rebuilding the kernel with its binary.
+//! Built-in programs. Disk packages use the separate dpm service.
 //! Build the binaries first with build-user.ps1.
 
 /// Trusted build-time manifest. The image cannot request additional permissions.
@@ -103,5 +102,3 @@ pub fn run(p: &Program) -> bool {
     let digest = crate::audit::image_digest(p.image);
     crate::scheduler::spawn_flat(start, end, p.caps, PROGRAM_BASE, Some((id, digest)))
 }
-
-

@@ -49,6 +49,8 @@ mod video;
 mod font;
 mod canvas;
 mod gui;
+mod dpm;
+mod store;
 mod calendar;
 mod windows;
 mod pointer;
@@ -289,6 +291,7 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
     memory::record_kernel_p4();
     memory::frame_selftest();
     memory::teardown_selftest();
+    dpm::init();
     loader::selftest();
     elf::self_test();
     loader::show_lost();

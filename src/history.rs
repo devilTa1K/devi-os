@@ -4,7 +4,7 @@ const KEEP:usize=12;
 pub type Line=([u8;64],usize);
 const EMPTY:Line=([0;64],0);
 const WORDS:&[&[u8]]=&[
-    b"help",b"help2",b"apps",b"run",b"desk",b"textdesk",b"ls",b"lsrom",b"cd",
+    b"dpm",b"store",b"help",b"help2",b"apps",b"run",b"desk",b"textdesk",b"ls",b"lsrom",b"cd",
     b"pwd",b"stat",b"mkdir",b"touch",b"append",b"cat",b"put",b"rm",b"rmdir",
     b"cp",b"mv",b"fs",b"fshelp",b"hex",b"dump",b"shared",b"home",b"log",
     b"whoami",b"login",b"logout",b"uptime",b"dhcp",b"reply",b"caps",b"mem",b"mem2",b"disk",

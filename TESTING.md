@@ -2,6 +2,8 @@
 
 Run PowerShell in the repository root. Use a local path without spaces for the linker script. Install Rust nightly with rustup, QEMU with qemu-system-x86_64 on PATH and Python 3.9+ for host checks. Keep the laptop on AC power for the first Rust build.
 
+See [Devil Store](PACKAGES.md) for installation instructions, the local approval workflow and package tests.
+
 ## First boot
 
 ```powershell
@@ -26,7 +28,7 @@ git pull --ff-only origin deviltalk/m1-process-audit
 
 These switches are optional. Add `-AllowRestart` for in-place guest restarts. Without it, QEMU exits on a reset, including when you select Restart. Omitting `-Network` leaves the virtual adapter disconnected. Omitting `-LargeFiles` opens the original V1 shared disk. To prepare the disk files without compiling or booting, add `-PrepareOnly`.
 
-At the shell type `desk`. The dock opens nine windows. Right-click anywhere for Workspace. Press Esc to focus Terminal. The scheduler uses roughly 3.4 ms turns and gives a waiting input event the next turn without resetting the normal rotation. Ordinary terminal typing redraws the input row. From Workspace use F for Files, P for Settings and W for Web.
+At the shell type `desk`. The dock opens ten windows. Right-click anywhere for Workspace. Press Esc to focus Terminal. The scheduler uses roughly 3.4 ms turns and gives a waiting input event the next turn without resetting the normal rotation. Ordinary terminal typing redraws the input row. From Workspace use F for Files, P for Settings and W for Web.
 
 | What to try | Expected result |
 |---|---|
@@ -39,7 +41,7 @@ At the shell type `desk`. The dock opens nine windows. Right-click anywhere for 
 
 ## Desktop controls
 
-- **Start** opens all nine applications. The dock marks open apps. **Running** switches to any open window, including minimized windows.
+- **Start** opens all ten applications. The dock marks open apps. **Running** switches to any open window, including minimized windows.
 - **Alerts** lists recent audit records. Select the panel to open Audit. Select the clock for the current month. Time follows the QEMU hardware clock, typically UTC.
 - **System** samples busy time every 288 timer interrupts by counting ticks outside the two kernel idle loops. It estimates guest activity, including the demo workloads. RAM figures use usable boot memory minus free frames. The heap is included in RAM usage.
 - **Power** requires an operator session. Save changes in Notes and Files before using it. Click the same action twice within five seconds. Unsaved terminal work and session-only browser data will be lost. This only controls the QEMU guest.

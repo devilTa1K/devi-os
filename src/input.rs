@@ -45,6 +45,8 @@ pub enum ReadResult {
     Cancelled,
 }
 
+pub fn available()->bool { OWNER.load(Ordering::SeqCst)==SHELL && READER.load(Ordering::SeqCst)==NONE }
+
 pub fn init() {
     draw_indicator();
     draw_counters();

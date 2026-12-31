@@ -1,0 +1,74 @@
+# Devil Store and DPM
+
+Devil Store installs native x86-64 DevilTalk console programs into the operator home. The catalog comes from the host when QEMU starts. Installation, launch, updates and removal happen inside the running guest. Neither a network connection nor the Web helper is required.
+
+## First launch on Windows
+
+Close QEMU before upgrading. Run from the existing repository in PowerShell.
+
+```powershell
+git switch deviltalk/m1-process-audit
+git pull --ff-only origin deviltalk/m1-process-audit
+if (!(Test-Path .\src\auth_config.rs)) { .\setup-auth.ps1 }
+.\run-disk.ps1 -Network -LargeFiles -AllowRestart
+```
+
+This builds the Store-enabled kernel once. On subsequent launches use the saved boot image.
+
+```powershell
+.\run-disk.ps1 -SkipBuild -Network -LargeFiles -AllowRestart
+```
+
+Omit `-SkipBuild` when updating the kernel. The launcher needs Python 3.9 or newer to assemble the catalog. Keep the same homes image. Back up `deviltalk-homes.img` with QEMU stopped before experimenting with storage.
+
+## Install an app
+
+Run `login` and enter the local operator passphrase at the masked prompt. Type `store` or select **Start → Devil Store**. In Workspace, D opens the Store. Type to filter by name. Choose **Install** and then **Open**. Console input goes to the running app in Terminal. Escape cancels a pending read. Reopen the Store from the dock. **Installed** shows installed packages. Click **Remove**, then **Confirm** within five seconds to delete one.
+
+| App | Try entering | Expected output |
+|---|---|---|
+| upper | hello | HELLO |
+| reverse | hello | olleh |
+| count | one two | 07 chars / 02 words |
+
+The equivalent Terminal workflow is below. Wait for the app prompt before typing hello.
+
+```text
+dpm search upp
+dpm install upper
+dpm list
+dpm verify upper
+run upper
+hello
+dpm update upper
+dpm remove upper
+```
+
+Use `dpm run NAME` or `run NAME`. Lists show four rows. Try `dpm list 4` or `dpm search e 4` for more. A star marks an installed app. An exclamation mark indicates a blocked entry. The available version must be higher for an update. Removal affects future launches. A process already in memory can finish.
+
+## Add your own app without rebuilding DevilTalk
+
+The input must be a trusted ELF64 little-endian x86-64 ET_EXEC program for this OS. Ordinary Windows or Linux binaries use incompatible APIs. Use a new lowercase name, up to 15 characters. The names of built-in programs are reserved. Version numbers range from 1 through 9999.
+
+For a local exercise, package the demo ELF under another name. From PowerShell on Windows, with the VM closed, run the following.
+
+```powershell
+python -c "from pathlib import Path; Path('target/shout.elf').write_bytes(Path('store/upper-1.dapp').read_bytes()[32:])"
+python .\dpm.py pack shout 1 target\shout.elf target\shout.dapp --input
+python .\dpm.py approve target\shout.dapp
+.\run-disk.ps1 -SkipBuild -LargeFiles
+```
+
+In the guest sign in, then run `dpm install shout` and `run shout`. To update, repeat with a higher version and a new ELF, restart QEMU with `-SkipBuild` and run `dpm update shout`. The host catalog refreshes when QEMU starts. You can install any number of its available apps without restarting. The three shipped programs have their source and linker script in `store/`. Rebuild with `sh store/build.sh` on x86-64 Linux with GCC, binutils and Python. Compiler versions can change the hashes. Review any rebuilt binaries before updating the corresponding pins.
+
+## Limits and trust
+
+- A package is a 32-byte header plus at most 8160 bytes of ELF. Header fields use little-endian format `<8sI16sI` for magic `DTDAPP01`, version, zero-padded name and capability mask. The guest validates segment bounds, entry point, page counts and W^X using its normal ELF loader.
+- Only console output (mask 1) or console output and foreground line input (mask 33) are available. The app starts in ring 3 with a private address space. The launch audit includes the image hash and capability mask. The console ABI uses int 0x80 with rax 6 for write, 8 for line input and 7 for exit. rdi holds the buffer address or exit status. rsi holds the byte count. See `store/apps.c`.
+- The launcher accepts up to 16 available apps and 128 approved version hashes. It sends the local catalog and SHA-256 approval list through QEMU fw_cfg. Approved packages are stored as NAME.dapp in the operator home. Keep the approval entries for installed versions, even if their source file is removed. Packages with unknown hashes cannot run. Avoid manually renaming or editing these files.
+- Only approve code you trust. Approval pins exact bytes. There is no third-party publisher signature verification, online repository or automatic download. Anyone controlling the host or approval files controls trust. The private home is unencrypted. The shared Files editor does not manage installed programs.
+- A missing catalog, missing operator disk, invalid ELF or invalid approval blocks execution. Operator sessions expire. Log in again when needed. The existing per-boot process limit applies.
+
+## Checks
+
+Run `python -m unittest -v test_dpm` for local packaging checks. The network CI job also uses disposable QEMU disks, a disposable login and the same kernel for installation, execution, offline relaunch, version changes, damaged packages, graphical installation and removal. Never use CI credentials or CI disks for your personal VM.

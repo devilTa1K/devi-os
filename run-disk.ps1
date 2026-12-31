@@ -1,13 +1,17 @@
 # QEMU only. Use a dedicated regular file, never a physical drive.
-param([switch]$Network, [switch]$LargeFiles, [switch]$PrepareOnly, [switch]$AllowRestart)
+param([switch]$Network, [switch]$LargeFiles, [switch]$PrepareOnly, [switch]$AllowRestart, [switch]$SkipBuild)
 $ErrorActionPreference = "Stop"
 Push-Location $PSScriptRoot
 try {
     if (!$PrepareOnly) {
         if (-not (Test-Path src/auth_config.rs)) { throw 'Run .\setup-auth.ps1 once first.' }
-        & .\build-user.ps1
-        cargo bootimage --features notes-disk
-        if ($LASTEXITCODE) { throw 'Kernel image build failed' }
+        if (!$SkipBuild) {
+            & .\build-user.ps1
+            cargo bootimage --features notes-disk
+            if ($LASTEXITCODE) { throw 'Kernel image build failed' }
+        }
+        python .\dpm.py catalog
+        if ($LASTEXITCODE) { throw 'Store catalog failed' }
         $boot = 'target/x86_64-deviltalk/debug/bootimage-deviltalk.bin'
         if (-not (Test-Path -LiteralPath $boot -PathType Leaf)) { throw "Missing $boot" }
     }
@@ -78,6 +82,6 @@ try {
     }
     $reset = @("-no-reboot")
     if ($AllowRestart) { $reset = @() }
-    & qemu-system-x86_64 @nic @reset -machine pc -vga std -cpu max -smp 1 -serial file:serial.log -drive "format=raw,if=ide,index=0,snapshot=on,file=$boot" -drive "format=raw,if=ide,index=1,file=deviltalk-notes.img" -drive "format=raw,if=ide,index=2,file=$shared" -drive "format=raw,if=ide,index=3,file=deviltalk-homes.img"
+    & qemu-system-x86_64 @nic @reset -fw_cfg "name=opt/deviltalk/apps,file=target/devil-store.cat" -machine pc -vga std -cpu max -smp 1 -serial file:serial.log -drive "format=raw,if=ide,index=0,snapshot=on,file=$boot" -drive "format=raw,if=ide,index=1,file=deviltalk-notes.img" -drive "format=raw,if=ide,index=2,file=$shared" -drive "format=raw,if=ide,index=3,file=deviltalk-homes.img"
     if ($LASTEXITCODE) { throw "QEMU exited with code $LASTEXITCODE" }
 } finally { Pop-Location }
