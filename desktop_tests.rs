@@ -17,7 +17,22 @@ mod canvas {
 }
 mod shell {pub fn operator_active()->bool{true}}
 mod mouse {pub fn redraw(){}}
-mod wan {pub fn submit(_:&[u8],_:&[u8],_:bool)->Result<(),&'static [u8]>{Ok(())}}
+#[path="src/downloads.rs"] mod downloads;
+mod dpm {
+    #[derive(Clone,Copy)]
+    pub struct Name;
+    impl Name {pub const EMPTY:Self=Self; pub fn parse(_:&[u8])->Option<Self>{Some(Self)}}
+}
+mod notices {pub fn post(_:crate::dpm::Name,_:&[u8],_:bool){}}
+mod files {
+    pub fn download(_:&[u8])->Result<[u8;12],&'static [u8]>{Ok(*b"web-0001.bin")}
+}
+mod wan {
+    pub fn cancel(){}
+    pub fn busy()->bool{false}
+    pub fn download(_:&[u8],_:bool)->Result<(),&'static [u8]>{Ok(())}
+    pub fn submit(_:&[u8],_:&[u8],_:bool)->Result<(),&'static [u8]>{Ok(())}
+}
 #[path="src/reader.rs"] mod reader;
 #[path="src/page.rs"] mod page;
 #[path="src/windows.rs"] mod windows;

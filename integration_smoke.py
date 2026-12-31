@@ -157,12 +157,21 @@ def network(folder):
             if data == b"hello":
                 sock.sendto(b"guest-to-host-ok", self.client_address)
 
+    binary=b"DevilTalk-download"+bytes(range(256))*18
     class Web(socketserver.StreamRequestHandler):
         def handle(self):
             self.request.settimeout(5)
             first = self.rfile.readline()
             while self.rfile.readline() not in (b"", b"\r\n"):
                 pass
+            if first == b"GET /html HTTP/1.0\r\n":
+                page=b'<h1>Native test</h1><a href="/blob">Binary file</a>'
+                self.wfile.write(b"HTTP/1.0 200 OK\r\nContent-Length: %d\r\n\r\n"%len(page)+page)
+            if first == b"GET /blob HTTP/1.0\r\n":
+                self.wfile.write(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+                for part in (binary[:1200],binary[1200:]):
+                    self.wfile.write(b"%x\r\n"%len(part)+part+b"\r\n")
+                self.wfile.write(b"0\r\n\r\n")
             if first == b"GET /test HTTP/1.0\r\n":
                 self.wfile.write(b"HTTP/1.0 200 OK\r\nContent-Length: 12\r\n\r\nhttp-host-ok")
 
@@ -285,6 +294,27 @@ def network(folder):
                     return lambda f: any(pixel(f, x, row) == color for row in range(y, y+18)
                                          for x in range(192, 297))
 
+                # No bridge is running. Type a real HTTPS address, open a
+                # relative link, download it and check raw on-disk bytes.
+                from smoke import request
+                import time
+                screen.click(390,225)
+                for key in f"https://host.qemu:{tls_port}/html":
+                    if key==":":
+                        request(p,"send-key",keys=[{"type":"qcode","data":k} for k in ("shift","semicolon")],**{"hold-time":45})
+                        time.sleep(.18)
+                    else:
+                        keypress(p,{".":"dot","/":"slash"}.get(key,key))
+                keypress(p,"ret")
+                screen.wait("verified native TLS",painted(579,MINT))
+                screen.wait("relative link",painted(270,MINT))
+                screen.click(235,278)
+                screen.wait("chunked binary preview",lambda f: painted(252,0xF1F5FD)(f) and not painted(270,MINT)(f) and painted(579,MINT)(f))
+                screen.click(550,568)
+                completed=screen.wait("saved binary download",lambda f: binary in (folder/"files.img").read_bytes() and painted(287,MINT)(f))
+                save_png(completed,"downloads")
+                print("PASS: native browser HTTPS, relative link, chunk decoding and exact binary download")
+                screen.click(653,567)
                 with bridge.HTTPServer(("127.0.0.1", bridge.PORT), bridge.Handler) as helper, \
                         patch.object(bridge, "fetch", side_effect=fixture) as calls:
                     helper.allowed = bridge.DEFAULTS

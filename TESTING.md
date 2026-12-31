@@ -1,6 +1,6 @@
 # DevilTalk on Windows
 
-Run PowerShell in the repository root. Use a local path without spaces for the linker script. Install Rust nightly with rustup, QEMU with qemu-system-x86_64 on PATH and Python 3.9+ for host checks. Keep the laptop on AC power for the first Rust build.
+Run PowerShell in the repository root. Use a local path without spaces for the linker script. Install LLVM Clang, Rust nightly with rustup, QEMU with qemu-system-x86_64 on PATH and Python 3.9+ for host checks. Keep the laptop on AC power for the first Rust build.
 
 See [Devil Store](PACKAGES.md) for installation instructions, the local approval workflow and package tests.
 
@@ -97,6 +97,19 @@ Reboot and try `cat /projects/readme` and `cat /saved`. Both should print `hello
 
 For a disposable session, run `.\build-user.ps1` followed by `cargo run`. In this mode notes and files disappear on reboot. QEMU replaces serial.log at startup, so save useful captures before rebooting.
 
+## Native HTTPS and downloads
+
+Windows now needs LLVM Clang. If missing, run `winget install --id LLVM.LLVM -e` and reopen PowerShell. The build checks PATH and the standard LLVM folder. Set CLANG to an alternate executable if needed. The first build obtains [BearSSL 0.6](https://www.bearssl.org/) and verifies a pinned SHA-256. For offline builds place the official archive in target/bearssl-0.6.tar.gz or set BEARSSL_ARCHIVE to its location. Include its MIT license with redistributed binaries.
+
+Run `.\run-disk.ps1 -Network -LargeFiles` without -SkipBuild after pulling this upgrade. In Terminal run `login`, enter the operator passphrase and run `wan on`. Try `https example.com /`, `reply` and `wan stats`. Open `desk` then Web. Enter `https://example.com/` and press Go. No web bridge is required for direct requests. A bare hostname or http:// selects plain HTTP. DNS uses plaintext IPv4 queries. host.qemu and gateway.qemu are host aliases for 10.0.2.2.
+
+- **Native TLS 1.2** appears when a verified connection delivers a parsed HTTP response. BearSSL uses ECDHE, AES-GCM or ChaCha20-Poly1305, a named server, guest RTC and RDRAND. HTTPS requires DNS names and never retries over HTTP. The launcher exports the host Python SSL context’s server-auth CA list via QEMU firmware. Up to 256 CA certificates are accepted, with RSA or EC keys understood by BearSSL. Trust the host and check the clock. This educational client lacks revocation checking, full browser certificate policy and TLS 1.3. Avoid credentials and sensitive transactions.
+- **Find** searches rendered text. Type up to 24 characters and press Enter to cycle through matches. Press Find again to exit. Use arrows or the bottom buttons to page. Mint links support simple quoted HTTP(S) destinations, root paths and relative paths. Direct HTTPS pages cannot link to HTTP. Stop or edit the address to cancel a pending preview.
+- **Download** queues a fresh GET of the current address. **Files** toggles the transfer panel. Five entries share one worker. Cancel stops a queued or running transfer. Retry goes to the back of the queue. Clear removes the history row only. Progress measures HTTP bytes received until the file is committed. The new request may return different content than the preview.
+- Only complete status 200 responses can be saved. Open the shared Downloads folder in Files. Printable text uses names like web-0001.txt and other data uses .bin. Remote filenames are ignored. Existing files are never replaced. Downloads are visible to other guest users. The limit is 8 KiB on legacy volumes and 32 KiB with -LargeFiles. No automatic installation, execution, resume or decompression.
+- `wan stats` reports completed requests, errors, elapsed time and active state. WAN shutdown or logout clears the queue and history. Saved files remain.
+- CI generates a temporary CA and server certificate outside the kernel. QEMU checks a trusted handshake and wrong-host rejection, then tests a browser link and byte-for-byte download from a chunked response.
+
 ## Search and HTTPS text previews
 
 Start the optional helper in a separate Windows PowerShell from the repository root.
@@ -111,32 +124,32 @@ passphrase, `wan on` and `desk`. Open Web. Use Clear between tests.
 
 | Input | Action | Expected preview |
 |---|---|---|
-| `https://example.com` | Go | Example Domain via Windows |
+| `https://example.com` | Go | Native TLS when supported |
 | `operating system` | Wiki | Wikipedia titles and snippets |
 | `rust language` | Search | DuckDuckGo HTML results when available |
 | `!rust language` | Enter | Keyboard shortcut for web search |
 | `?operating system` | Enter | Wikipedia search using the keyboard |
 | `wiki Operating system` | Go | Wikipedia article text |
-| `https://localhost` | Go | Refused by the helper |
+| `https://localhost` | Go | Loopback or DNS rejected |
 | `example.com` | Go | Direct unencrypted HTTP without the helper |
 
 Click a mint title to follow a link. Each of three tabs retains a page and up to 12 navigation entries. The x resets its slot. Back and Forward request the selected page again. Reload repeats the current request. Star toggles one of 12 shared bookmarks. Saved and History list clickable entries. These controls are session-only. Logout and WAN shutdown clear browser data.
 
-Only the optional helper returns interactive links. Ordinary HTTP remains a text preview. Search terms prefixed by ! go to DuckDuckGo. The provider can throttle or block automated searches. Web results can list sites outside your allowlist. Review a hostname before adding it with --allow. The helper stores up to 128 long URLs as short references until it closes or evicts them. A bookmark with an expired reference requires a new search.
+Both direct and helper pages can show links. Search terms prefixed by ! go to DuckDuckGo. The provider can throttle or block automated searches. Web results can list sites outside your allowlist. Review a hostname before adding it with --allow. The helper stores up to 128 long URLs as short references until it closes or evicts them. A bookmark with an expired reference requires a new search.
 
 Editing clears the previous response. Try editing a query while it loads and check
 that stale text stays hidden. Wait for the outstanding request before submitting again.
-Search accepts up to 63 ASCII characters. URLs accept 64. Use the exact title
+Search accepts up to 63 ASCII characters. Direct URLs accept 192 ASCII characters. Use the exact title
 for article previews. Results are text only. Redirects and scripts are disabled.
 
-Windows verifies the remote HTTPS certificate. The guest connects over **unencrypted
+For helper requests only, Windows verifies the remote HTTPS certificate. The guest connects over **unencrypted
 HTTP** to the QEMU host alias 10.0.2.2 on port 8765. The helper listens on loopback
 and other local programs can reach it. Use only public queries and pages. Never enter
 passwords, tokens or private data. Wiki terms go to English Wikipedia. The status
 line reports the helper response for bridged requests. The default hosts are
 en.wikipedia.org, example.com, example.org, www.rust-lang.org and doc.rust-lang.org.
 To trust another public hostname, restart with `python .\web_bridge.py --allow www.python.org`.
-Stop with Ctrl+C. TLS still terminates on the host.
+Stop with Ctrl+C. TLS for helper requests terminates on the host. Short direct result URLs use native navigation and are outside the helper allowlist.
 
 Run `python -m unittest -v test_web_bridge` for offline helper tests. Test the
 address parser with `rustc --edition 2021 --test src/reader.rs -o reader-tests.exe`
@@ -163,9 +176,9 @@ wan off
 logout
 ```
 
-Look for HTTP status 200, the text and increasing packet counters. The default guest configuration uses fixed IPv4 10.0.2.15/24, gateway and host alias 10.0.2.2, and DNS proxy 10.0.2.3. Use `resolve HOST` for a DNS A lookup, `get HOST [PORT] [/path]` for an HTTP/1.0 preview and `udp HOST PORT MESSAGE` for one request and reply. Requests run on the executor with an approximately eight-second deadline. Only one can run at a time. Type `reply` to inspect a pending request or the last terminal result after another command. Use `dhcp` for dynamic addressing. A successful DHCP command switches subsequent requests to acquiring a fresh lease. `wan on` selects static configuration again. `wan off` cancels pending traffic.
+Look for HTTP status 200, the text and increasing packet counters. The default guest configuration uses fixed IPv4 10.0.2.15/24, gateway and host alias 10.0.2.2, and DNS proxy 10.0.2.3. Use `resolve HOST` for a DNS A lookup, `get HOST [PORT] [/path]` for an HTTP/1.0 preview and `udp HOST PORT MESSAGE` for one request and reply. Requests run on the executor with an approximately twenty-second deadline. Only one can run at a time. Type `reply` to inspect a pending request or the last terminal result after another command. Use `dhcp` for dynamic addressing. A successful DHCP command switches subsequent requests to acquiring a fresh lease. `wan on` selects static configuration again. `wan off` cancels pending traffic.
 
-Before stopping the test server, enable `wan on`, open `desk`, select Web and enter `10.0.2.2 8080 /test.txt`. Press Enter or Go. Use separate spaces for the host, numeric port and path. HTTP reads at most 4096 bytes including headers. The terminal previews 81 body bytes. Web offers four pages of 64 × 16 characters, omits markup and suppresses simple script and style blocks. Direct guest requests have no native TLS, redirect handling, cookie store, form submission, active content or general application socket API. Stop the test server with Ctrl+C when done. The separate `net local` test stays inside the kernel.
+Before stopping the test server, enable `wan on`, open `desk`, select Web and enter `10.0.2.2 8080 /test.txt`. Press Enter or Go. Use separate spaces for the host, numeric port and path. The wire buffer holds 40 KiB including up to 8 KiB of headers. The terminal previews 81 body bytes. Web offers eight pages of 64 × 16 characters, omits markup and suppresses simple script and style blocks. Direct guest requests have no automatic redirects, cookie store, form submission, active content or general application socket API. Stop the test server with Ctrl+C when done. The separate `net local` test stays inside the kernel.
 
 Logout or an expired session disables further external requests. File commits and network results record event codes in the audit chain without filenames or payloads. The general files and notes are shared. Keep private data out of both.
 

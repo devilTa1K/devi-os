@@ -17,6 +17,7 @@ const DNS_FAIL: &[u8] = b"DNS query failed";
 fn now() -> Instant { Instant::from_millis((ticks() * 55) as i64) }
 
 struct Link {
+    downloading:bool,
     epoch:u64,
     dns:Option<IpAddress>,
     local:Ipv4Address,
@@ -38,7 +39,7 @@ impl Link {
             iface.update_ip_addrs(|ips| {ips.push(IpCidr::new(local.into(),24)).unwrap();});
             iface.routes_mut().add_default_ipv4_route(Ipv4Address::new(10,0,2,2)).map_err(|_| FAILED)?;
         }
-        Ok(Self { epoch, iface, start: ticks(), port: 49152 + (seed as u16 & 0x3fff),
+        Ok(Self { downloading:false, epoch, iface, start: ticks(), port: 49152 + (seed as u16 & 0x3fff),
                   local, dns:Some(IpAddress::v4(10,0,2,3)), result:Reply::new() })
     }
 
@@ -151,6 +152,7 @@ impl Link {
                 if sock.can_recv(){used+=sock.recv_slice(&mut reply[used..]).map_err(|_|FAILED)?;}
                 false
             };
+            if self.downloading {crate::downloads::progress(used);}
             let fin=matches!(sock.state(),tcp::State::CloseWait|tcp::State::TimeWait) && !sock.can_recv();
             if done || used==reply.len() || fin || !sock.is_active(){
                 if used==reply.len(){sock.abort();}else{sock.close();}
@@ -220,7 +222,7 @@ impl Reply {
     }
 }
 
-struct Job {web:bool, cmd:&'static [u8], data:[u8;crate::reader::LIMIT], len:usize, epoch:u64, sequence:u64}
+struct Job {download:bool,web:bool, cmd:&'static [u8], data:[u8;crate::reader::LIMIT], len:usize, epoch:u64, sequence:u64}
 static QUEUE:Mutex<Option<Job>>=Mutex::new(None);
 static LAST:Mutex<Reply>=Mutex::new(Reply::new());
 static BUSY:AtomicBool=AtomicBool::new(false);
@@ -232,7 +234,19 @@ static WAKE:AtomicWaker=AtomicWaker::new();
 pub fn on_tick() { if BUSY.load(Relaxed) { WAKE.wake(); } }
 pub fn new_command() { COMMAND.fetch_add(1,Relaxed); }
 
+static ELAPSED:AtomicU64=AtomicU64::new(0);
+static REQUESTS:AtomicU64=AtomicU64::new(0);
+static ERRORS:AtomicU64=AtomicU64::new(0);
+pub fn busy()->bool{BUSY.load(Acquire)}
+pub fn cancel(){
+    EPOCH.fetch_add(1,AcqRel);
+    WAKE.wake();
+}
 pub fn disable() {
+    crate::downloads::clear();
+    REQUESTS.store(0,Release);
+    ERRORS.store(0,Release);
+    ELAPSED.store(0,Release);
     crate::web::clear();
     CARD.lock().enabled=false;
     DHCP.store(false,Release);
@@ -247,17 +261,23 @@ pub async fn worker() {
             WAKE.register(cx.waker());
             match QUEUE.lock().take() {Some(j)=>Poll::Ready(j),None=>Poll::Pending}
         }).await;
+        let started=ticks();
         let dynamic=job.cmd==b"dhcp" || DHCP.load(Acquire);
         let link=Link::new(&mut CARD.lock(),job.epoch,dynamic);
         let result=async {
             let mut link=link?;
+            link.downloading=job.download;
             if dynamic {link.configure().await?;}
             link.request(job.cmd,&job.data[..job.len]).await?;
             Ok::<Reply,&'static [u8]>(link.result)
         }.await;
         if job.epoch==EPOCH.load(Acquire) && crate::shell::operator_active() {
+            ELAPSED.store(ticks().saturating_sub(started)*55,Release);
+            REQUESTS.fetch_add(1,AcqRel);
+            if result.is_err(){ERRORS.fetch_add(1,AcqRel);}
             let code=match job.cmd {b"udp"=>2,b"get"|b"https"=>3,b"dhcp"=>6,_=>4};
             audit::record(audit::LINK,0,if result.is_ok(){code}else{5});
+            let failure=result.as_ref().err().copied();
             let response=match result {
                 Ok(r)=>{
                     if job.cmd==b"dhcp" {DHCP.store(true,Release);}
@@ -266,7 +286,12 @@ pub async fn worker() {
                 Err(e)=>{let mut r=Reply::new();r.line(e,RED);r}
             };
             // Avoid overwriting a newer command, including a password prompt.
-            if job.web {
+            if job.download {
+                let data=if let Some(e)=failure {Err(e)}
+                    else if response.complete {Ok(response.body.as_slice())}
+                    else {Err(&b"Need complete HTTP 200"[..])};
+                crate::downloads::finish(data);
+            } else if job.web {
                 let status=&response.rows[0].0;
                 let len=status.iter().position(|&c|c==0).unwrap_or(status.len());
                 crate::web::finish(&status[..len],&response.body);
@@ -278,6 +303,8 @@ pub async fn worker() {
             }
         }
         BUSY.store(false,Release);
+        crate::downloads::pump();
+        crate::mouse::redraw();
     }
 }
 
@@ -299,6 +326,13 @@ pub fn command(cmd: &[u8], arg: &[u8], operator: bool) {
     if !card.present() { out(b"RTL8139 absent", RED); return; }
     if cmd == b"wan" {
         match arg {
+            b"stats"=>{
+                out(&label_num(b"requests ",REQUESTS.load(Acquire)),CYAN);
+                out(&label_num(b"errors ",ERRORS.load(Acquire)),WHITE);
+                out(&label_num(b"last ms ",ELAPSED.load(Acquire)),WHITE);
+                out(if busy(){b"transfer active"}else{b"idle"},WHITE);
+                return;
+            }
             b"on" => {card.enabled = true; DHCP.store(false,Release);},
             b"off" => {
                 drop(card);
@@ -307,7 +341,7 @@ pub fn command(cmd: &[u8], arg: &[u8], operator: bool) {
                 out(b"RTL8139 off",CYAN);
                 return;
             },
-            _ => { out(b"wan on | wan off", RED); return; }
+            _ => { out(b"wan on | off | stats", RED); return; }
         }
         audit::record(audit::LINK, 0, card.enabled as u64);
         out(if card.enabled { b"RTL8139 on" } else { b"RTL8139 off" }, CYAN);
@@ -327,12 +361,20 @@ pub fn command(cmd: &[u8], arg: &[u8], operator: bool) {
 }
 
 pub fn submit(cmd:&[u8],arg:&[u8],web:bool)->Result<()> {
+    schedule(cmd,arg,web,false)
+}
+
+pub fn download(arg:&[u8],secure:bool)->Result<()>{
+    schedule(if secure{b"https"}else{b"get"},arg,true,true)
+}
+
+fn schedule(cmd:&[u8],arg:&[u8],web:bool,download:bool)->Result<()> {
     if arg.len()>crate::reader::LIMIT || (!web && arg.len()>64) {return Err(INVALID);}
     if !crate::shell::operator_active() {return Err(b"operator only: login");}
     if !CARD.lock().enabled {return Err(b"run wan on in Terminal");}
     if BUSY.swap(true,AcqRel) {return Err(b"one request at a time");}
     let cmd:&'static [u8]=match cmd {b"udp"=>b"udp",b"get"=>b"get",b"https"=>b"https",b"dhcp"=>b"dhcp",_=>b"resolve"};
-    let mut job=Job{web,cmd,data:[0;crate::reader::LIMIT],len:arg.len(),epoch:EPOCH.load(Acquire),sequence:COMMAND.load(Relaxed)};
+    let mut job=Job{download,web,cmd,data:[0;crate::reader::LIMIT],len:arg.len(),epoch:EPOCH.load(Acquire),sequence:COMMAND.load(Relaxed)};
     job.data[..arg.len()].copy_from_slice(arg);
     *QUEUE.lock()=Some(job);
     WAKE.wake();

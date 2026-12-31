@@ -41,6 +41,7 @@ mod rtl;
 mod wan;
 mod tls;
 mod http;
+mod downloads;
 mod web;
 mod page;
 mod reader;

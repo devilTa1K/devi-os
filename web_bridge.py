@@ -28,7 +28,7 @@ def link(url, label):
     label = clean(label)
     if not label or not url.isascii() or len(url) > 2048 or not url.isprintable():
         return label
-    if len(url) > 64:
+    if len(url) > 64 or url.startswith("https://" + WIKI + "/wiki/"):
         token = "link " + hashlib.sha256(url.encode()).hexdigest()[:24]
         TARGETS[token] = url
         if len(TARGETS) > 128:

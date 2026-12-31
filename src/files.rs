@@ -376,3 +376,32 @@ pub(crate) fn transfer(mode:u64,app:&[u8],buf:&mut [u8],len:usize)->Result<usize
     s.change(id,node,Some(len))?;
     Ok(len)
 }
+
+// A completed download is a non-executable file in the shared Downloads
+// directory. Never accept a remote filename or replace an existing entry.
+pub fn download(body:&[u8])->Result<[u8;12]>{
+    if !crate::shell::operator_active(){return Err(b"Login required");}
+    let mut s=STORES[0].lock();
+    if s.generation.is_none(){return Err(b"Shared disk offline");}
+    if body.len()>(if s.dynamic {MAX}else{LEGACY}){return Err(b"File too large for disk");}
+    let dir=match s.tree.child(0,b"Downloads"){
+        Some(id) if s.tree.directory(id)=>id,
+        Some(_)=>return Err(b"Downloads is a file"),
+        None=>{
+            let id=s.tree.vacant()?;
+            s.change(id,Node::named(0,b"Downloads",DIR)?,None)?;
+            id
+        }
+    };
+    let mut name=*b"web-0000.bin";
+    if body.iter().all(|b|matches!(b,9|10|13|32..=126)){name[9..].copy_from_slice(b"txt");}
+    let id=s.tree.vacant()?;
+    for mut number in 1..=N{
+        for digit in name[4..8].iter_mut().rev(){*digit=b'0'+(number%10) as u8;number/=10;}
+        if s.tree.child(dir,&name).is_some(){continue;}
+        s.stage[..body.len()].copy_from_slice(body);
+        s.change(id,Node::named(dir,&name,FILE)?,Some(body.len()))?;
+        return Ok(name);
+    }
+    Err(b"Directory full")
+}
