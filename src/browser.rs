@@ -10,17 +10,17 @@ const DARK:u32 = 0x09121f;
 const ROWS:usize = 9;
 
 #[derive(PartialEq, Clone, Copy)]
-enum Mode { Browse, Name(u8), Edit }
+enum Mode { Browse, Delete, Rename, Paste, Name(u8), Edit }
 
 pub struct Browser {
-    dir:usize, page:usize, mode:Mode, file:usize, version:u64,
+    copied:usize, drag:usize, dir:usize, page:usize, mode:Mode, file:usize, version:u64,
     buf:[u8;MAX], len:usize, caret:usize, dirty:bool,
     status:&'static [u8],
 }
 
 impl Browser {
     pub const fn new() -> Self {
-        Self { dir:0,page:0,mode:Mode::Browse,file:0,version:0,
+        Self { copied:0,drag:0,dir:0,page:0,mode:Mode::Browse,file:0,version:0,
             buf:[0;MAX],len:0,caret:0,dirty:false,status:b"" }
     }
 
@@ -70,11 +70,45 @@ impl Browser {
             if self.mode!=Mode::Browse { return Err(b"Disk changed - discard and reopen"); }
             self.dir=0;
             self.page=0;
-            self.version=generation;
+            self.copied=0;self.drag=0;self.version=generation;
             return Err(b"Shared files refreshed");
         }
         self.status=b"";
         match self.mode {
+            Mode::Browse if button==14 && self.copied!=0=>{
+                let name=s.tree.nodes[self.copied].name();
+                self.buf[..name.len()].copy_from_slice(name);
+                self.len=name.len();self.caret=self.len;
+                self.mode=Mode::Paste;
+            }
+            Mode::Delete if button==0=>{
+                s.tree.removable(self.file)?;
+                s.change(self.file,Node::EMPTY,None)?;
+                if self.copied==self.file {self.copied=0;}
+                self.page=0;self.mode=Mode::Browse;
+                self.version=generation+1;
+                self.status=b"Deleted";
+            }
+            Mode::Rename|Mode::Paste if button==0=>{
+                let name=&self.buf[..self.len];
+                let source=if self.mode==Mode::Rename {self.file}else{self.copied};
+                let old=s.tree.nodes[source];
+                let mut node=Node::named(self.dir,name,old.kind)?;
+                if s.tree.child(self.dir,name).is_some(){return Err(b"Name already exists");}
+                if self.mode==Mode::Paste {
+                    let n=old.size as usize;
+                    let id=s.tree.vacant()?;
+                    let store=&mut *s;
+                    store.stage[..n].copy_from_slice(&store.data[source][..n]);
+                    store.change(id,node,Some(n))?;
+                    self.status=b"Copied";
+                } else {
+                    node.size=old.size;node.digest=old.digest;node.bank=old.bank;node.start=old.start;
+                    s.change(source,node,None)?;
+                    self.status=b"Renamed";
+                }
+                self.mode=Mode::Browse;self.dirty=false;self.version=generation+1;
+            }
             Mode::Browse => match button {
                 0 => { self.dir=s.tree.nodes[self.dir].parent as usize; self.page=0; }
                 1|2 => {
@@ -128,15 +162,70 @@ impl Browser {
         if let Err(e)=self.action(button) { self.status=e; }
     }
 
+    pub fn release(&mut self,x:i32,y:i32){
+        let id=core::mem::take(&mut self.drag);
+        if id==0 || self.mode!=Mode::Browse {return;}
+        let mut s=STORES[0].lock();
+        if Some(self.version)!=s.generation {self.status=b"Refresh required";return;}
+        let dir=if (18..134).contains(&x) && (55..89).contains(&y){
+            s.tree.nodes[self.dir].parent as usize
+        }else if (18..628).contains(&x) && (126..432).contains(&y){
+            let row=self.page*ROWS+((y-126)/34) as usize;
+            let target=Self::entries(&s,self.dir).nth(row);
+            let Some(dst)=target else{return;};
+            if dst==id {self.open(&s,id);return;}
+            dst
+        }else{return;};
+        let mut node=s.tree.nodes[id];
+        if !s.tree.directory(dir) || s.tree.under(dir,id) || s.tree.child(dir,node.name()).is_some(){
+            self.status=b"Drop on a folder with no matching name";return;
+        }
+        node.parent=dir as u8;
+        self.status=match s.change(id,node,None){
+            Ok(())=>{self.version+=1;self.page=0;b"Moved"}
+            Err(e)=>e,
+        };
+    }
+
     pub fn press(&mut self,x:i32,y:i32) {
+        self.drag=0;
+        if self.mode==Mode::Browse && (365..483).contains(&x) && (92..123).contains(&y){
+            self.click(14);return;
+        }
         if (18..628).contains(&x) && (55..89).contains(&y) {
             self.click(((x-18)/122) as usize);
         } else if self.mode==Mode::Browse && (18..628).contains(&x) && (126..432).contains(&y) {
-            self.click(5+((y-126)/34) as usize);
+            let s=STORES[0].lock();
+            if Some(self.version)!=s.generation {return;}
+            let row=self.page*ROWS+((y-126)/34) as usize;
+            let target=Self::entries(&s,self.dir).nth(row);
+            let Some(id)=target else{return;};
+            let node=s.tree.nodes[id];
+            self.file=id;
+            if x<385 {self.drag=id;self.status=b"Drag to a folder or Up";}
+            else if x<453 {
+                if node.kind==FILE {self.copied=id;self.status=b"Copied. Choose a destination and Paste";}
+                else {self.status=b"Drag a folder to move it";}
+            } else if x<553 {
+                self.mode=Mode::Rename;
+                self.len=node.name().len();self.caret=self.len;
+                self.buf[..self.len].copy_from_slice(node.name());
+            }else{self.mode=Mode::Delete;self.status=b"Confirm deletion or Cancel";}
+
         }
     }
 
     pub fn key(&mut self,c:char) {
+        if self.mode==Mode::Delete {return;}
+        if self.mode==Mode::Edit && c=='\u{3}'{
+            self.status=if crate::appwin::copy(&self.buf[..self.len]){b"Copied"}else{b"Login required or over 2048 bytes"};return;
+        }
+        if self.mode==Mode::Edit && c=='\u{16}'{
+            let n=crate::appwin::paste(&mut self.buf[self.len..]);
+            if n>0 {self.buf[self.caret..self.len+n].rotate_right(n);self.len+=n;self.caret+=n;self.dirty=true;self.status=b"Pasted";}
+            else {self.status=b"Clipboard empty or too long";}
+            return;
+        }
         if self.mode==Mode::Browse {
             match c {
                 '1'..='9'=>self.click(5+(c as usize-'1' as usize)),
@@ -168,10 +257,13 @@ impl Browser {
         let s=STORES[0].lock();
         let Some(generation)=s.generation else { c.text(x+25,y+80,b"Shared volume offline",MUTED); return; };
         if self.mode==Mode::Browse && self.version!=generation {
-            self.dir=0; self.page=0; self.version=generation;
+            self.copied=0;self.drag=0;self.dir=0; self.page=0; self.version=generation;
         }
         let labels:[&[u8];5]=match self.mode {
             Mode::Browse=>[b"Up",b"New file",b"New folder",b"Previous",b"Next"],
+            Mode::Delete=>[b"Delete",b"Cancel",b"",b"",b""],
+            Mode::Rename=>[b"Rename",b"Cancel",b"",b"",b""],
+            Mode::Paste=>[b"Paste",b"Cancel",b"",b"",b""],
             Mode::Name(_)=>[b"Create",b"Cancel",b"",b"",b""],
             Mode::Edit=>[b"Save",if self.dirty {b"Discard"} else {b"Back"},b"Left",b"Right",b"End"],
         };
@@ -185,6 +277,7 @@ impl Browser {
             Mode::Browse=>{
                 c.text(x+23,y+99,b"SHARED /",MINT);
                 c.text(x+113,y+99,s.tree.nodes[self.dir].name(),INK);
+                if self.copied!=0 {c.text(x+375,y+99,b"Paste",MINT);}
                 c.text(x+505,y+99,b"Page",MUTED);
                 c.number(x+562,y+99,(self.page+1) as u64,INK);
                 let mut empty=true;
@@ -196,15 +289,18 @@ impl Browser {
                     c.number(x+29,v+6,i as u64+1,MUTED);
                     c.text(x+59,v+6,if n.kind==DIR {b"DIR"} else {b"FILE"},MINT);
                     c.text(x+123,v+6,n.name(),INK);
-                    if n.kind==FILE {
-                        c.number(x+491,v+6,n.size as u64,INK);
-                        c.text(x+552,v+6,b"bytes",MUTED);
-                    }
+                    if n.kind==FILE {c.text(x+389,v+6,b"Copy",MINT);}
+                    c.text(x+462,v+6,b"Rename",INK);
+                    c.text(x+560,v+6,b"Del",0xff907d);
                 }
                 if empty { c.text(x+28,y+151,b"Empty folder. Create a file or folder above.",MUTED); }
             }
-            Mode::Name(kind)=>{
-                c.text(x+26,y+126,if kind==DIR {b"Folder name"} else {b"File name"},MINT);
+            Mode::Delete=>{
+                c.text(x+26,y+126,b"Delete permanently?",0xff907d);
+                c.text(x+26,y+160,s.tree.nodes[self.file].name(),INK);
+            }
+            Mode::Name(_)|Mode::Rename|Mode::Paste=>{
+                c.text(x+26,y+126,if self.mode==Mode::Name(DIR) {b"Folder name"} else {b"File name"},MINT);
                 c.round(x+20,y+162,600,50,8,DARK);
                 c.text(x+32,y+178,&self.buf[..self.len],INK);
                 c.fill(x+32+self.len as i32*10,y+178,2,18,MINT);

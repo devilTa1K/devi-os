@@ -1,5 +1,5 @@
 #pragma once
-// DevilTalk graphical SDK v1. One freestanding translation unit per app.
+// DevilTalk graphical SDK v2. One freestanding translation unit per app.
 typedef unsigned char byte;
 typedef unsigned int rgb;
 typedef unsigned long long word;
@@ -32,7 +32,7 @@ static inline int save(void *doc,int n){
     return n>0 && n<=8000 && invoke(16,doc,0x10000+n)==1;
 }
 
-static byte frame[12288];
+static byte frame[18432];
 static int used,overflow;
 static inline void append(const void *data,int n){
     const byte *p=data;
@@ -91,4 +91,85 @@ static inline int closing(Event e,int dirty,int (*commit)(void)){
     if(hit(e,274,237,137,30)) quit();
     if(hit(e,428,237,139,30)) asking=0;
     return 1;
+}
+
+// SDK 2. Shared file and settings transfers return a byte count, -1 on
+// failure or -2 if creation would overwrite an existing file.
+static struct { char name[24]; byte data[8000]; } io;
+static inline void copybytes(void *out,const void *in,int n){
+    byte *d=out; const byte *s=in;
+    while(n-->0) *d++=*s++;
+}
+static inline int transfer(int mode,int n){
+    if(n<0 || n>8000) return -1;
+    int r=invoke(16,&io,(mode<<16)+n);
+    return r<0?r:r-1;
+}
+static inline int settings(void *p,int n,int write){
+    if(n<1 || n>256) return 0;
+    if(write) copybytes(io.data,p,n);
+    if(transfer(write?7:8,write?n:0)!=n) return 0;
+    if(!write) copybytes(p,io.data,n);
+    return 1;
+}
+static inline int clipboard(void *p,int n,int write){
+    if(n<1 || n>2048) return -1;
+    return (int)invoke(16,p,((write?9:10)<<16)+n);
+}
+static int dialog,offset,entries;
+static char filename[25];
+static const char *message;
+static inline int length(const char *p){int i=0;while(p[i])i++;return i;}
+static inline void files(int mode,const char *name){
+    dialog=mode;offset=0;
+    for(int i=0;i<25;i++) filename[i]=0;
+    int n=length(name);copybytes(filename,name,n>24?24:n);
+    entries=transfer(3,0);
+    message=entries<0?"Volume unavailable":"Shared files    /    root";
+    entries/=25;
+}
+static inline void file_panel(void){
+    box(95,30,530,406,PANEL);
+    box(97,32,526,402,BAR);
+    label(115,49,message,GOLD);
+    button(437,43,74,"Prev",PANEL);
+    button(523,43,74,"Next",PANEL);
+    for(int i=0;i<8 && offset+i<entries;i++){
+        box(115,83+i*30,482,28,BASE);
+        label(124,88+i*30,(char*)io.data+25*(offset+i),INK);
+    }
+    box(115,330,482,33,BASE);
+    label(124,338,filename,MINT);
+    box(124+length(filename)*10,338,2,18,MINT);
+    button(115,380,144,"Cancel",PANEL);
+    button(412,380,185,dialog==4?"Open":dialog==5?"Save as":"Overwrite",dialog==6?RED:MINT);
+}
+// Returns the selected operation. Caller uses io.name and io.data.
+static inline int choose(Event e){
+    int n=length(filename);
+    if(hit(e,115,380,144,30)){dialog=0;return 0;}
+    if(hit(e,437,43,74,30) && offset>=8) offset-=8;
+    if(hit(e,523,43,74,30) && offset+8<entries) offset+=8;
+    if(hit(e,412,380,185,30) || (e.kind==KEY && e.key==10)){
+        if(n){copybytes(io.name,filename,24);return dialog;}
+    }
+    int i=offset+(e.y-83)/30;
+    if(hit(e,115,83,482,240) && i<entries) copybytes(filename,io.data+25*i,25);
+    else if(e.kind==KEY){
+        if(e.key==8 && n) filename[--n]=0;
+        if(e.key>32 && e.key<127 && n<24){filename[n]=e.key;filename[n+1]=0;}
+    } else return 0;
+    if(dialog==6) dialog=5;
+    return 0;
+}
+static inline int write_shared(int mode,int size){
+    int result=transfer(mode,size);
+    if(result==-2){
+        dialog=6;
+        entries=0;
+        message="File exists. Replace it?";
+        return 0;
+    }
+    dialog=0;
+    return result>=0?1:-1;
 }

@@ -63,13 +63,21 @@ pub async fn print_keypresses() {
         HandleControl::Ignore,
     );
 
+    let (mut alt,mut ctrl)=(false,false);
     while let Some(scancode) = scancodes.next().await {
         if let Ok(Some(mut key_event)) = keyboard.add_byte(scancode) {
             use pc_keyboard::KeyCode;
             // pc-keyboard 0.7 Set 1 calls scan code 0x2b Oem7. The US
             // layout expects Oem5 for the same ANSI backslash/pipe key.
             if key_event.code == KeyCode::Oem7 { key_event.code = KeyCode::Oem5; }
-            match keyboard.process_keyevent(key_event) {
+            let decoded=keyboard.process_keyevent(key_event);
+            match scancode {
+                0x38=>alt=true,0xb8=>alt=false,0x1d=>ctrl=true,0x9d=>ctrl=false,
+                15|75|77 if alt && crate::video::active()=>{crate::gui::shortcut(scancode);continue;}
+                46|47 if ctrl && crate::video::active()=>{crate::gui::shortcut(scancode);continue;}
+                _=>{}
+            }
+            match decoded {
                 Some(DecodedKey::Unicode(c)) => crate::shell::handle_char(c),
                 Some(DecodedKey::RawKey(KeyCode::ArrowLeft)) => crate::shell::handle_char('\u{2190}'),
                 Some(DecodedKey::RawKey(KeyCode::ArrowRight)) => crate::shell::handle_char('\u{2192}'),

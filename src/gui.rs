@@ -9,8 +9,8 @@ const MUTED:Color=0xa4b6cc;
 const SURFACE:Color=0x121e30;
 const PANEL:Color=0x203047;
 const MINT:Color=0x62eed3;
-const ACCENT:[Color;COUNT]=[MINT,0x89bbff,0xffcd75,0xff907d,0xb4a1ff,0x67dfaf,0xf7bb67,0x90dfed,0x9ed49b,0xffb78c,0x78dfff,0xf3a6d4];
-const NAME:[&[u8];COUNT]=[b"Workspace",b"Terminal",b"Notes",b"Calculator",b"System",b"Audit",b"Files",b"Settings",b"Web",b"Devil Store",b"",b""];
+const ACCENT:[Color;COUNT]=[MINT,0x89bbff,0xffcd75,0xff907d,0xb4a1ff,0x67dfaf,0xf7bb67,0x90dfed,0x9ed49b,0xffb78c,0x78dfff,0xf3a6d4,0xa1e5a4,0xffcb70];
+const NAME:[&[u8];COUNT]=[b"Workspace",b"Terminal",b"Notes",b"Calculator",b"System",b"Audit",b"Files",b"Settings",b"Web",b"Devil Store",b"",b"",b"",b""];
 
 fn title(c:&mut Canvas,x:i32,y:i32,id:usize,col:Color){
     if id>=APP {c.text(x,y,crate::appwin::name(id).title(),col);}
@@ -220,6 +220,12 @@ impl Ui {
             Some(SETTINGS) if matches!(c,'1'..='5')=>self.setting(c as usize-'1' as usize),
             Some(CALC) if c.is_ascii()=>self.calc(c as u8),
             Some(NOTES)=>match c {
+                '\u{3}'=>self.notice=if crate::appwin::copy(&self.note[..self.len]){b"Copied"}else{b"Login first"},
+                '\u{16}'=>{
+                    let n=crate::appwin::paste(&mut self.note[self.len..]);
+                    if n>0 {self.len+=n;self.dirty=true;self.notice=b"Pasted";}
+                    else {self.notice=b"Empty or too long";}
+                }
                 '\n'=>self.save(),
                 '\u{8}' if self.len>0=>{self.len-=1; self.dirty=true; self.notice=b"";}
                 c if c.is_ascii() && !c.is_ascii_control() && self.len<63=>{
@@ -346,6 +352,10 @@ impl Ui {
             self.windows.end();
             self.launch(HOME);
             return true;
+        }
+        if changed&1!=0 && e.buttons&1==0 && self.windows.focus()==Some(FILES){
+            let r=self.windows.items[FILES].bounds();
+            BROWSER.lock().release(self.x-r.x-(r.w-DEFAULT[FILES].w)/2,self.y-r.y-(r.h-DEFAULT[FILES].h)/2);
         }
         if let Some(id)=self.capture {
             if e.buttons&1==0 || self.windows.focus()!=Some(id) {
@@ -552,6 +562,7 @@ impl Ui {
             title(c,180,9,id,ACCENT[id]);
         }
         c.text(494,9,b"Alerts",MUTED);
+        if self.panel!=2 && crate::notices::unread(){c.round(562,12,9,9,4,0xffcd75);}
         c.text(631,9,b"Running",MUTED);
         c.text(773,9,b"Power",MUTED);
         if let Some(date)=self.date {c.text(911,9,&date.clock(),INK);}
@@ -630,6 +641,22 @@ pub fn open() {
     ui.present(true,false,(0,0));
 }
 
+pub fn shortcut(code:u8){
+    if !video::active() || crate::shell::auth_prompt(){return;}
+    let mut ui=UI.lock();
+    ui.panel=0;
+    ui.windows.end();
+    match code {
+        15=>ui.windows.cycle(),
+        75|77=>ui.windows.snap(code==77),
+        46|47 if matches!(ui.windows.focus(),Some(NOTES|FILES)|Some(APP..))=>{
+            ui.key(if code==46 {'\u{3}'}else{'\u{16}'});
+        }
+        _=>{}
+    }
+    crate::mouse::redraw();
+}
+
 pub fn handle(c:char)->bool {
     if !video::active() {return false;}
     let mut ui=UI.lock();
@@ -693,8 +720,9 @@ impl Ui {
                     self.launch(TERM);
                 }
             }
+            2 if (900..990).contains(&x) && (48..90).contains(&y)=>crate::notices::clear(),
             2 if (440..1000).contains(&x) && (55..410).contains(&y)=>self.launch(AUDIT),
-            3 if (610..1000).contains(&x) && (55..451).contains(&y)=>{
+            3 if (610..1000).contains(&x) && (55..517).contains(&y)=>{
                 let i=((y-55)/33) as usize;
                 if let Some(id)=(0..COUNT).filter(|&j| self.windows.items[j].open).nth(i) {
                     self.launch(id);
@@ -751,16 +779,25 @@ impl Ui {
             2=>{
                 c.round(435,42,570,374,12,SURFACE);
                 c.text(459,60,b"Notifications   /   click for Audit",MINT);
-                for i in 0..10 {
+                c.text(908,60,b"Clear",MUTED);
+                let mut count=0;
+                for item in crate::notices::read() {
+                    if item.text.is_empty(){break;}
+                    let v=97+count*30;
+                    c.text(459,v,item.app.title(),MINT);
+                    c.text(630,v,&item.text[..item.text.len().min(35)],if item.error{ACCENT[CALC]}else{INK});
+                    count+=1;
+                }
+                for i in 0..(10-count) as usize {
                     if let Some((line,warn))=crate::audit::newest_line(i) {
-                        let v=97+i as i32*30;
+                        let v=97+(count+i as i32)*30;
                         c.text(459,v,&line,INK);
                         c.text(840,v,if warn {b"Review"}else{b"Event"},if warn{ACCENT[CALC]}else{MUTED});
                     }
                 }
             }
             3=>{
-                c.round(605,43,400,417,12,SURFACE);
+                c.round(605,43,400,483,12,SURFACE);
                 for (i,id) in (0..COUNT).filter(|&j|self.windows.items[j].open).enumerate(){
                     let y=62+i as i32*33;
                     title(c,630,y,id,INK);

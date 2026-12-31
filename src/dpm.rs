@@ -52,7 +52,7 @@ fn header(data:&[u8])->Result<Info> {
     let version=word(&data[8..]);
     let caps=word(&data[28..]);
     if !(1..=9999).contains(&version) {return Err(b"bad app version");}
-    if caps!=crate::syscall::CAP_GUI && caps!=CAP_PRINT && caps!=(CAP_PRINT|CAP_INPUT) {return Err(b"permission denied");}
+    if caps!=crate::syscall::CAP_DESKTOP && caps!=crate::syscall::CAP_GUI && caps!=CAP_PRINT && caps!=(CAP_PRINT|CAP_INPUT) {return Err(b"permission denied");}
     Ok(Info{name,version,caps})
 }
 
@@ -68,7 +68,7 @@ impl Catalog {
     }
     fn init(&mut self,len:usize)->Result<()> {
         const BAD:&[u8]=b"invalid catalog";
-        if len<16 || len>CAP || &self.data[..8]!=b"DTCAT001" {return Err(BAD);}
+        if len<16 || len>CAP || !matches!(&self.data[..8],b"DTCAT001"|b"DTCAT002") {return Err(BAD);}
         let pins=word(&self.data[8..]) as usize;
         let count=word(&self.data[12..]) as usize;
         if pins>PINS || count>LIMIT || 16+32*pins>len {return Err(BAD);}
@@ -142,6 +142,10 @@ pub fn init(){
 
 #[derive(Clone,Copy)]
 pub struct Row {pub info:Info, pub installed:u32, pub available:u32}
+pub fn synced()->bool{
+    let c=CATALOG.lock();
+    c.end!=0 && &c.data[..8]==b"DTCAT002"
+}
 pub fn browse(mut show:impl FnMut(Row))->Result<()> {
     let s=files::app_home()?;
     let c=CATALOG.lock();
@@ -166,6 +170,14 @@ pub fn browse(mut show:impl FnMut(Row))->Result<()> {
 }
 
 pub fn act(op:&[u8],name:Name)->Result<&'static [u8]> {
+    let result=perform(op,name);
+    match result {
+        Ok(text)=>crate::notices::post(name,text,false),
+        Err(text)=>crate::notices::post(name,text,true),
+    }
+    result
+}
+fn perform(op:&[u8],name:Name)->Result<&'static [u8]> {
     if !operator_active(){return Err(b"operator only: login");}
     let mut s=files::app_home()?;
     let c=CATALOG.lock();
@@ -198,8 +210,8 @@ pub fn act(op:&[u8],name:Name)->Result<&'static [u8]> {
             x86_64::instructions::interrupts::without_interrupts(||{
                 if !operator_active(){return Err(&b"operator only: login"[..]);}
                 if !crate::input::available(){return Err(&b"keyboard busy"[..]);}
-                if info.caps==crate::syscall::CAP_GUI {
-                    crate::appwin::launch(name,&s,&raw[32..])?;
+                if info.caps & crate::syscall::CAP_GUI!=0 {
+                    crate::appwin::launch(name,info.caps,&s,&raw[32..])?;
                     return Ok(&b"window opened"[..]);
                 }
                 crate::loader::load(&raw[32..],info.caps,PROCESS).map_err(|e|e.name())?;

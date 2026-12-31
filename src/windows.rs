@@ -10,7 +10,7 @@ pub const SETTINGS:usize=7;
 pub const WEB:usize=8;
 pub const STORE:usize=9;
 pub const APP:usize=10;
-pub const COUNT:usize=APP+2;
+pub const COUNT:usize=APP+4;
 pub const DOCK:i32=161;
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub struct Rect {pub x:i32,pub y:i32,pub w:i32,pub h:i32}
@@ -28,6 +28,7 @@ pub const DEFAULT:[Rect;COUNT]=[
     Rect::new(192,112,640,480), Rect::new(250,140,524,382),
     Rect::new(166,95,692,520), Rect::new(155,85,714,486),
     Rect::new(140,78,744,524), Rect::new(165,104,744,524),
+    Rect::new(190,126,744,524), Rect::new(215,150,744,524),
 ];
 
 #[derive(Clone,Copy)]
@@ -48,7 +49,7 @@ impl Windows {
         let mut items=[Window{size:DEFAULT[0],max:false,open:false,hidden:false};COUNT];
         let mut i=0;
         while i<COUNT { items[i].size=DEFAULT[i]; i+=1; }
-        Self{items,order:[11,10,9,8,7,6,5,4,3,2,1,0],drag:None}
+        Self{items,order:[13,12,11,10,9,8,7,6,5,4,3,2,1,0],drag:None}
     }
     pub fn focus(&self)->Option<usize> {
         self.order.iter().rev().copied().find(|&i| self.items[i].visible())
@@ -68,6 +69,17 @@ impl Windows {
         let r=self.items[id].size;
         if !self.items[id].max {
             self.drag=Some(if resize {(id,x-r.w,y-r.h,true)} else {(id,x-r.x,y-r.y,false)});
+        }
+    }
+    pub fn cycle(&mut self) {
+        if let Some(id)=self.order.iter().copied().find(|&i|self.items[i].visible()){self.raise(id);}
+    }
+    pub fn snap(&mut self,right:bool){
+        if let Some(i)=self.focus(){
+            let win=&mut self.items[i];
+            win.max=false;
+            win.size=Rect::new(0,40,DEFAULT[i].w.max(512),650);
+            if right {win.size.x=1024-win.size.w;}
         }
     }
     pub fn end(&mut self) { self.drag=None; }
@@ -103,4 +115,16 @@ fn stacking_and_drag_limits() {
     w.items[HOME].max=false;
     assert_eq!(w.items[HOME].bounds().w,1024);
     assert!(!w.held(1,1));
+}
+
+#[test]
+fn dynamic_apps_cycle_and_snap(){
+    let mut w=Windows::new();
+    w.raise(NOTES);w.raise(APP);w.raise(APP+3);
+    w.items[APP].hidden=true;
+    w.cycle();assert_eq!(w.focus(),Some(NOTES));
+    w.snap(false);assert_eq!(w.items[NOTES].size.x,0);
+    w.cycle();assert_eq!(w.focus(),Some(APP+3));
+    w.snap(true);assert_eq!(w.items[APP+3].size.x,280);
+    w.items[APP+3].open=false;assert_eq!(w.focus(),Some(NOTES));
 }

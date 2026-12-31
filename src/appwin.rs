@@ -4,13 +4,14 @@ use crate::{canvas::Canvas, dpm::Name, files::Store, scheduler, windows::{APP,Wi
 use spin::Mutex;
 use x86_64::instructions::interrupts;
 
-const FRAME:usize=12288;
+const FRAME:usize=18432;
 const DOCUMENT:usize=8000;
 const MAGIC:&[u8;8]=b"DTWIN001";
 const ERR:u64=u64::MAX;
-static SLOTS:[Mutex<Slot>;2]=[const { Mutex::new(Slot::EMPTY) };2];
+static SLOTS:[Mutex<Slot>;4]=[const { Mutex::new(Slot::EMPTY) };4];
 
 struct Slot {
+    mode:u64, packet:[u8;8024], size:usize, desktop:bool,
     owner:usize, name:Name, show:bool,
     events:[u64;64], count:usize,
     frame:[u8;FRAME], used:usize,
@@ -19,6 +20,7 @@ struct Slot {
 
 impl Slot {
     const EMPTY:Self=Self{
+        mode:0,packet:[0;8024],size:0,desktop:false,
         owner:0,name:Name::EMPTY,show:false,events:[0;64],count:0,
         frame:[0;FRAME],used:0,doc:[0;DOCUMENT+8],len:0,save:None,
     };
@@ -30,6 +32,7 @@ impl Slot {
         (p,n+4)
     }
     fn clear(&mut self){
+        self.mode=0;self.packet.fill(0);self.desktop=false;
         self.owner=0;
         self.name=Name::EMPTY;
         self.count=0;
@@ -62,7 +65,7 @@ pub fn running(name:Name)->bool{
     })
 }
 
-pub fn launch(name:Name,s:&Store,elf:&[u8])->crate::tree::Result<()> {
+pub fn launch(name:Name,caps:u32,s:&Store,elf:&[u8])->crate::tree::Result<()> {
     if !crate::video::active(){return Err(b"open desk or store first");}
     if running(name){
         for slot in &SLOTS {
@@ -77,8 +80,9 @@ pub fn launch(name:Name,s:&Store,elf:&[u8])->crate::tree::Result<()> {
         if a.owner!=0 && !scheduler::is_reaped(a.owner){continue;}
         a.clear();
         a.name=name;
+        a.desktop=caps==crate::syscall::CAP_DESKTOP;
         if !a.load(s){a.clear();return Err(b"invalid .gui document");}
-        if let Err(e)=crate::loader::load(elf,crate::syscall::CAP_GUI,crate::dpm::PROCESS){
+        if let Err(e)=crate::loader::load(elf,caps,crate::dpm::PROCESS){
             a.clear();
             return Err(e.name());
         }
@@ -90,7 +94,27 @@ pub fn launch(name:Name,s:&Store,elf:&[u8])->crate::tree::Result<()> {
     Err(b"close an app first")
 }
 
+struct Clipboard { text:[u8;2048], len:usize }
+static CLIP:Mutex<Clipboard>=Mutex::new(Clipboard{text:[0;2048],len:0});
+pub fn copy(text:&[u8])->bool{
+    if !crate::shell::operator_active() || text.len()>2048 || !text.iter().all(|&c|c==10 || (32..127).contains(&c)){return false;}
+    let mut clip=CLIP.lock();
+    clip.text.fill(0);
+    clip.text[..text.len()].copy_from_slice(text);
+    clip.len=text.len();
+    true
+}
+pub fn paste(text:&mut [u8])->usize{
+    if !crate::shell::operator_active(){return 0;}
+    let clip=CLIP.lock();
+    if clip.len>text.len(){return 0;}
+    text[..clip.len].copy_from_slice(&clip.text[..clip.len]);
+    clip.len
+}
+fn logout_clip(){let mut c=CLIP.lock(); if c.len!=0 {c.len=0;c.text.fill(0);}}
 pub fn logout(){
+    crate::notices::clear();
+    logout_clip();
     for slot in &SLOTS {
         let mut a=slot.lock();
         if a.owner!=0 {scheduler::kill_thread(a.owner);a.clear();}
@@ -99,6 +123,7 @@ pub fn logout(){
 }
 
 pub fn service(w:&mut Windows)->bool{
+    if !crate::shell::operator_active(){logout_clip();}
     let mut changed=false;
     for (i,slot) in SLOTS.iter().enumerate(){
         let mut a=slot.lock();
@@ -114,6 +139,23 @@ pub fn service(w:&mut Windows)->bool{
             a.show=false;
         }
         if a.save==Some(0){
+            if a.mode>=9 {
+                let len=a.size;
+                let n=if w.focus()!=Some(id) || crate::shell::auth_prompt(){ERR}
+                    else if a.mode==9 {if copy(&a.packet[..len]){len as u64}else{ERR}}
+                    else {paste(&mut a.packet[..len]) as u64};
+                a.save=Some(n);
+                continue;
+            }
+            if a.mode>=3 {
+                let (mode,name,len)=(a.mode,a.name,a.size);
+                let result=crate::files::transfer(mode,name.bytes(),&mut a.packet,len);
+                if matches!(mode,5|6) && result!=Err(&b"exists"[..]){
+                    crate::notices::post(name,if result.is_ok(){b"Shared file saved"}else{b"Shared save failed"},result.is_err());
+                }
+                a.save=Some(match result {Ok(n)=>1+n as u64,Err(b"exists")=>ERR-1,Err(_)=>ERR});
+                continue;
+            }
             let (p,n)=a.path();
             let result=crate::files::app_home().and_then(|mut s|{
                 if let Some(i)=s.tree.child(0,&p[..n]){
@@ -121,6 +163,7 @@ pub fn service(w:&mut Windows)->bool{
                 }
                 s.write_app(&p[..n],Some(&a.doc[..8+a.len]))
             });
+            crate::notices::post(a.name,if result.is_ok(){b"Document saved"}else{b"Save failed"},result.is_err());
             a.save=Some(if result.is_ok(){1}else{ERR});
         }
     }
@@ -157,7 +200,23 @@ pub fn call(ptr:u64,op:u64)->u64{
             if waiting {
                 match a.save {
                     Some(0)=>break,
-                    _=>return a.save.take().unwrap_or(ERR),
+                    _=>{
+                        let result=a.save.take().unwrap_or(ERR);
+                        if a.mode==10 && result>0 && result<=2048 {
+                            if !scheduler::user_range_ok(ptr,result,true){return ERR;}
+                            crate::memory::with_user_access(||unsafe{
+                                core::ptr::copy_nonoverlapping(a.packet.as_ptr(),ptr as *mut u8,result as usize);
+                            });
+                        }
+                        if matches!(a.mode,3|4|8) && result<=8001 {
+                            if !scheduler::user_range_ok(ptr,8024,true){return ERR;}
+                            // The current address space was rechecked after the wait.
+                            crate::memory::with_user_access(||unsafe{
+                                core::ptr::copy_nonoverlapping(a.packet.as_ptr().add(24),(ptr as *mut u8).add(24),result as usize-1);
+                            });
+                        }
+                        return result;
+                    }
                 }
             }
             if op==0 {
@@ -170,6 +229,20 @@ pub fn call(ptr:u64,op:u64)->u64{
             }
             let n=(op&65535) as usize;
             let mode=op>>16;
+            if (3..=10).contains(&mode) {
+                let (cap,count)=if mode>=9 {(n, n)}else{(8024,24+n)};
+                if !a.desktop || n>8000 || (mode>=9 && n>2048) ||
+                    !scheduler::user_range_ok(ptr,cap as u64,mode!=9){return ERR;}
+                crate::memory::with_user_access(||unsafe{
+                    core::ptr::copy_nonoverlapping(ptr as *const u8,a.packet.as_mut_ptr(),count);
+                });
+                a.mode=mode;
+                a.size=n;
+                a.save=Some(0);
+                waiting=true;
+                crate::mouse::redraw();
+                break;
+            }
             if mode>2 || n==0 || n>(if mode==0 {FRAME}else{DOCUMENT})
                 || !scheduler::user_range_ok(ptr,n as u64,mode==2) {return ERR;}
             // SAFETY: one checked range in this process, no context switch
@@ -190,6 +263,7 @@ pub fn call(ptr:u64,op:u64)->u64{
                 crate::mouse::redraw();
                 return 1;
             }
+            a.mode=1;
             a.doc[..8].copy_from_slice(MAGIC);
             a.len=n;
             a.save=Some(0);

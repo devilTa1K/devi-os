@@ -320,3 +320,59 @@ impl Store {
         }
     }
 }
+
+// SDK 2 transfers run on the desktop executor. No user-supplied volume,
+// directory index or path traversal. Only a single shared root name is valid.
+pub(crate) fn transfer(mode:u64,app:&[u8],buf:&mut [u8],len:usize)->Result<usize>{
+    let (field,data)=buf.split_at_mut(24);
+    if matches!(mode,7|8){
+        let mut p=[0;19];
+        let n=app.len();
+        p[..n].copy_from_slice(app);
+        p[n..n+4].copy_from_slice(b".cfg");
+        let path=&p[..n+4];
+        let mut s=app_home()?;
+        if let Some(i)=s.tree.child(0,path){
+            let size=s.tree.nodes[i].size as usize;
+            if size<8 || size>264 || &s.data[i][..8]!=b"DTCFG002" {return Err(b"invalid settings");}
+            if mode==8 {data[..size-8].copy_from_slice(&s.data[i][8..size]);return Ok(size-8);}
+        } else if mode==8 {return Ok(0);}
+        if len>256 {return Err(b"settings full");}
+        let mut bytes=[0;264];
+        bytes[..8].copy_from_slice(b"DTCFG002");
+        bytes[8..8+len].copy_from_slice(&data[..len]);
+        s.write_app(path,Some(&bytes[..8+len]))?;
+        return Ok(len);
+    }
+    let mut s=STORES[0].lock();
+    if s.generation.is_none(){return Err(b"shared offline");}
+    if mode==3{
+        let mut n=0;
+        for node in &s.tree.nodes[1..] {
+            if node.parent==0 && node.kind==FILE {
+                data[n..n+25].fill(0);
+                data[n..n+node.name().len()].copy_from_slice(node.name());
+                n+=25;
+            }
+        }
+        return Ok(n);
+    }
+    let name=field.split(|&b|b==0).next().unwrap_or_default();
+    let node=Node::named(0,name,FILE)?;
+    let existing=s.tree.child(0,name);
+    if let Some(i)=existing {
+        let current=s.tree.nodes[i];
+        if current.kind!=FILE{return Err(b"folder");}
+        if mode==4 {
+            let n=current.size as usize;
+            if n>data.len(){return Err(b"file too large");}
+            data[..n].copy_from_slice(&s.data[i][..n]);
+            return Ok(n);
+        }
+        if mode==5 {return Err(b"exists");}
+    } else if mode!=5 {return Err(b"missing");}
+    let id=match existing {Some(i)=>i,None=>s.tree.vacant()?};
+    s.stage[..len].copy_from_slice(&data[..len]);
+    s.change(id,node,Some(len))?;
+    Ok(len)
+}

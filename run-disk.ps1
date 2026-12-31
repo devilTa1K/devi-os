@@ -1,5 +1,5 @@
 # QEMU only. Use a dedicated regular file, never a physical drive.
-param([switch]$Network, [switch]$LargeFiles, [switch]$PrepareOnly, [switch]$AllowRestart, [switch]$SkipBuild)
+param([switch]$SyncStore, [switch]$Network, [switch]$LargeFiles, [switch]$PrepareOnly, [switch]$AllowRestart, [switch]$SkipBuild)
 $ErrorActionPreference = "Stop"
 Push-Location $PSScriptRoot
 try {
@@ -9,6 +9,10 @@ try {
             & .\build-user.ps1
             cargo bootimage --features notes-disk
             if ($LASTEXITCODE) { throw 'Kernel image build failed' }
+        }
+        if ($SyncStore) {
+            python .\feed.py
+            if ($LASTEXITCODE) { throw 'Store sync failed. Restart without -SyncStore to use the previous catalog.' }
         }
         python .\dpm.py catalog
         if ($LASTEXITCODE) { throw 'Store catalog failed' }

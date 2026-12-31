@@ -131,13 +131,22 @@ def exercise(folder):
         ui.click(666,234)
         ui.at(194,225,0xFFCD75)
         print("PASS: graphical removal requires confirmation")
+    # Start from the previous release, then offer v2 on the next boot.
+    for app in ("code","paint"):
+        (folder/"store"/f"devil-{app}-2.dapp").unlink()
+    cat.write_bytes(dpm.catalog(folder))
     with launch(12) as p:
         login(p)
         check(p, "dpm run count", "not installed")
         check(p, "dpm run reverse", "bad package header")
         graphical(p,folder,True)
+    for app in ("code","paint"):
+        shutil.copy(dpm.ROOT/"store"/f"devil-{app}-2.dapp",folder/"store")
+    cat.write_bytes(dpm.catalog(folder))
     with launch(13) as p:
         login(p)
+        for app in ("code","paint"):
+            check(p, "dpm update devil-"+app, "updated")
         graphical(p,folder,False)
     assert hashlib.sha256(kernel.read_bytes()).digest()==before
     print("PASS: unchanged kernel across install, launch, update, tampering, reboot and removal")
@@ -175,6 +184,34 @@ def graphical(p,folder,install):
     frame=ui.grab()
     assert any(pixel(frame,x,y)==0xEAF1FF for x in range(214,240) for y in range(171,189))
     save_png(frame,"devil-code")
+    if not install:
+        from smoke import request
+        def chord(mod,key):
+            import time
+            request(p,"send-key",keys=[{"type":"qcode","data":k} for k in (mod,key)],**{"hold-time":45})
+            time.sleep(.35)
+        chord("ctrl","c")
+        ui.click(423,142)  # tab 2
+        ui.at(212,172,MINT)
+        chord("ctrl","v")
+        ui.at(242,172,MINT)
+        ui.click(633,142)  # Save as
+        ui.at(251,156,0x16263B)
+        for key in "sample":
+            keypress(p,key)
+        ui.click(615,514)
+        ui.at(154,570,MINT)
+        ui.click(474,142)  # tab 3
+        ui.at(212,172,MINT)
+        ui.click(534,142)  # Open
+        ui.at(251,156,0x16263B)
+        for key in "sample":
+            keypress(p,key)
+        ui.click(615,514)
+        ui.at(154,570,MINT)
+        ui.click(290,142)
+        ui.at(242,172,MINT)
+        print("PASS: Code v2 tabs / clipboard / shared save and reopen")
     ui.click(862,98)
     ui.at(177,105,0xFFB78C)
     ui.click(774,309)
@@ -191,5 +228,23 @@ def graphical(p,folder,install):
         ui.at(154,570,0xFFCD75)
         ui.click(818,142)
     ui.at(154,570,MINT)
-    save_png(ui.at(330,280,0xE95268),"devil-paint")
+    if install:
+        ui.at(330,280,0xE95268)
+    else:
+        ui.at(293,267,0xE95268)  # v1 draw point in the new 4x view
+        ui.click(244,142)
+        ui.drag(400,330,56,0)
+        ui.at(426,330,0xE95268)
+        ui.click(643,142)
+        ui.at(426,330,0xF6F8FC)
+        ui.click(643,142)
+        ui.at(426,330,0xE95268)
+        ui.click(818,142)
+        ui.at(154,570,MINT)
+        ui.click(742,178)
+        ui.at(251,156,0x16263B)
+        ui.click(615,514)
+        ui.wait("BMP saved",lambda f: b"BM"+(7318).to_bytes(4,"little") in (folder/"files.img").read_bytes())
+        print("PASS: Paint v2 migration / undo / redo / BMP")
+    save_png(ui.grab(),"devil-paint")
     print("PASS: Devil Code and Devil Paint", "install / edit / save" if install else "cold boot reload")

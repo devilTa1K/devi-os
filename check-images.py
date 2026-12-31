@@ -80,6 +80,10 @@ def approved_images(root):
                 raise ValueError(f"package digest mismatch: {key}")
             _, _, _, caps = dpm.HEADER.unpack_from(data)
             result.setdefault((dpm.digest(data[32:]), caps), path.name)
+    from feed import cached
+    for key, data in cached(root)[1].items():
+        caps = dpm.HEADER.unpack_from(data)[3]
+        result.setdefault((dpm.digest(data[32:]), caps), key+".dapp")
     return result
 
 

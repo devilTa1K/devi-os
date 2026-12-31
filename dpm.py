@@ -24,8 +24,8 @@ def check_name(name):
         raise ValueError("Use 1-15 lowercase letters, digits or hyphens. Start with a letter and avoid built-ins.")
 
 
-def pack(name, version, elf, keyboard=False, gui=False):
-    if gui and keyboard:
+def pack(name, version, elf, keyboard=False, gui=False, desktop=False):
+    if sum((gui, desktop, keyboard))>1:
         raise ValueError("Choose either window events or terminal input")
     check_name(name)
     if not 1 <= version <= 9999:
@@ -34,7 +34,7 @@ def pack(name, version, elf, keyboard=False, gui=False):
         raise ValueError("Expected a little-endian ELF64 file of at most 8160 bytes")
     if struct.unpack_from("<HH", elf, 16) != (2, 62):
         raise ValueError("Expected x86-64 ET_EXEC")
-    return HEADER.pack(MAGIC, version, name.encode(), 1024 if gui else 33 if keyboard else 1) + elf
+    return HEADER.pack(MAGIC, version, name.encode(), 3072 if desktop else 1024 if gui else 33 if keyboard else 1) + elf
 
 
 def inspect(data):
@@ -42,7 +42,7 @@ def inspect(data):
         raise ValueError("Bad package length")
     magic, version, field, caps = HEADER.unpack_from(data)
     name = field.rstrip(b"\0").decode("ascii")
-    if pack(name, version, data[32:], caps == 33, caps == 1024) != data:
+    if pack(name, version, data[32:], caps == 33, caps == 1024, caps == 3072) != data:
         raise ValueError("Invalid package header")
     return name, version
 
@@ -62,7 +62,7 @@ def read_index(path):
     return json.loads(path.read_text(encoding="utf8")) if path.exists() else {}
 
 
-def collect(root):
+def collect(root, remote=None):
     packages = {}
     approvals = {}
     for folder in (root / "store", root / "dpm-local"):
@@ -83,6 +83,17 @@ def collect(root):
                 raise ValueError(f"Unapproved package contents: {path}")
             if name not in packages or version > packages[name][0]:
                 packages[name] = (version, data)
+    if remote is None:
+        from feed import cached
+        remote = cached(root)[1]
+    for key, data in remote.items():
+        name, version = inspect(data)
+        sha = digest(data)
+        if key in approvals and approvals[key]!=sha:
+            raise ValueError("Online package conflicts with local approval")
+        approvals[key] = sha
+        if name not in packages or version > packages[name][0]:
+            packages[name] = (version, data)
     if len(packages) > 16 or len(approvals) > 128:
         raise ValueError("Catalog limit: 16 apps and 128 version approvals")
     return packages, approvals
@@ -92,7 +103,8 @@ def catalog(root=ROOT):
     packages, approvals = collect(root)
     pins = b"".join(bytes.fromhex(h) for h in approvals.values())
     data = b"".join(struct.pack("<I", len(raw)) + raw for _, raw in sorted(packages.values(), key=lambda v: inspect(v[1])[0]))
-    return struct.pack("<8sII", b"DTCAT001", len(approvals), len(packages)) + pins + data
+    magic = b"DTCAT002" if (root/"dpm-local/release.feed").exists() else b"DTCAT001"
+    return struct.pack("<8sII", magic, len(approvals), len(packages)) + pins + data
 
 
 def approve(path, root=ROOT):
@@ -121,13 +133,14 @@ def main():
     p.add_argument("version", type=int)
     p.add_argument("elf", type=Path)
     p.add_argument("output", type=Path)
+    p.add_argument("--desktop", action="store_true")
     p.add_argument("--gui", action="store_true")
     p.add_argument("--input", action="store_true")
     sub.add_parser("approve").add_argument("package", type=Path)
     sub.add_parser("catalog")
     args = parser.parse_args()
     if args.cmd == "pack":
-        data = pack(args.name, args.version, args.elf.read_bytes(), args.input, args.gui)
+        data = pack(args.name, args.version, args.elf.read_bytes(), args.input, args.gui, args.desktop)
         if args.output.suffix != ".dapp":
             parser.error("Use a .dapp output file")
         atomic(args.output, data)

@@ -64,9 +64,9 @@ In the guest sign in, then run `dpm install shout` and `run shout`. To update, r
 ## Limits and trust
 
 - A package is a 32-byte header plus at most 8160 bytes of ELF. Header fields use little-endian format `<8sI16sI` for magic `DTDAPP01`, version, zero-padded name and capability mask. The guest validates segment bounds, entry point, page counts and W^X using its normal ELF loader.
-- Choose console output (1), console output and foreground line input (33), or window and app document (1024). The app starts in ring 3 with a private address space. The launch audit includes the image hash and capability mask. Keep the exact approved packages for `python check-images.py serial.log` to verify exported launches. The console ABI uses int 0x80 with rax 6 for write, 8 for line input and 7 for exit. rdi holds the buffer address or exit status. rsi holds the byte count. See `store/apps.c`.
+- Choose console output (1), console output and foreground line input (33), window and app document (1024), or desktop with shared root read/write, settings and clipboard (3072). The app starts in ring 3 with a private address space. The launch audit includes the image hash and capability mask. Keep the exact approved packages for `python check-images.py serial.log` to verify exported launches. The console ABI uses int 0x80 with rax 6 for write, 8 for line input and 7 for exit. rdi holds the buffer address or exit status. rsi holds the byte count. See `store/apps.c`.
 - The launcher accepts up to 16 available apps and 128 approved version hashes. It sends the local catalog and SHA-256 approval list through QEMU fw_cfg. Approved packages are stored as NAME.dapp in the operator home. Keep the approval entries for installed versions, even if their source file is removed. Packages with unknown hashes cannot run. Avoid manually renaming or editing these files.
-- Only approve code you trust. Approval pins exact bytes. There is no third-party publisher signature verification, online repository or automatic download. Anyone controlling the host or approval files controls trust. The private home is unencrypted. The shared Files editor does not manage installed programs.
+- Only approve code you trust. Approval pins exact bytes. The optional host feed has a pinned release key. Local approvals remain separate. Anyone controlling the host or approval files controls trust. The private home is unencrypted. The shared Files editor does not manage installed programs.
 - A missing catalog, missing operator disk, invalid ELF or invalid approval blocks execution. Operator sessions expire. Log in again when needed. The existing per-boot process limit applies.
 
 ## Checks
@@ -75,9 +75,24 @@ Run `python -m unittest -v test_dpm` for local packaging checks. The network CI 
 
 ## Graphical packages
 
-Build the kernel once for the window service. After that you can add approved graphical packages without a kernel rebuild. Log in, open Devil Store, type `devil`, then install and open either app. Launch from Store, Start, or the graphical Terminal. Reopening a running package brings its existing window forward. Use Running to restore minimized windows. Two graphical packages can run together.
+Build the kernel once for the window service. After that you can add approved graphical packages without a kernel rebuild. Log in, open Devil Store, type `devil`, then install and open either app. Launch from Store, Start, or the graphical Terminal. Reopening a running package brings its existing window forward. Use Running to restore minimized windows. Four graphical packages can run together.
 
-- **Devil Code** edits a single ASCII scratch buffer of up to 7,900 bytes. Click to position the cursor or use the arrows, Enter, Tab and Backspace. Top and End jump across the document. The editor highlights basic punctuation, comments, strings and numbers. It has no compiler or project directory.
-- **Devil Paint** provides a 112 × 64 canvas at 6× zoom. Select one of eight colors, click the brush size to cycle through three widths, then drag. Erase paints white. Undo restores the previous stroke or clear.
+- **Devil Code 2** has three tabs of 7,900 ASCII bytes each. Tab 1 starts with your old private scratch document. Use Save there for private storage. Open and Save as use the shared root. Other tabs use shared storage. Choose Find, type a query and use Tab to switch to replacement text. Replace changes the next match and wraps at the end. Save before opening a different file in a modified tab.
+- **Devil Paint 2** keeps your old drawing in the upper left of a 160 × 90 canvas. Choose a brush width, Freehand, Line, Box or Fill. Undo and Redo toggle the last action. Save stores the drawing privately and remembers the brush and color. Export BMP writes a shared indexed bitmap. Export does not save the private project.
+- **Files** supports Copy then Paste with an editable name, Rename, confirmed deletion and dragging a name onto a folder or Up. Only files can be copied. Only empty folders can be deleted.
+- **Ctrl+C** copies a Code line or the entire Files, Notes or Memo text. **Ctrl+V** inserts up to 2,048 ASCII bytes if they fit. The clipboard requires an operator session and clears on logout. **Alt+Tab** cycles visible windows. **Alt+Left/Right** snaps to an edge. Windows wider than half the screen retain their minimum width. Alerts shows recent app and package actions above the audit log.
 
-Use Save before logout or session expiry. The window close button offers Save, Discard and Cancel for modified documents. Saved documents remain in the operator home as `devil-code.gui` and `devil-paint.gui` after reboot or package removal. Unsaved edits are lost on session expiry, forced shutdown or process termination. These are app-specific binary files. Keep them intact. See the [graphical SDK](sdk/README.md) to build your own.
+Save before session expiry or a forced shutdown. Private .gui documents and .cfg settings remain after uninstall. Shared files are accessible to other users and any package given desktop permission. An overwrite replaces the current shared file. Keep a backup of your disks with QEMU stopped before upgrading. See the [SDK](sdk/README.md).
+
+## Optional signed Store sync
+
+The offline catalog includes Code and Paint. Sync also adds Memo, a small clipboard pad. Run in Windows PowerShell from the project root after pulling the branch.
+
+```powershell
+python -m pip install cryptography
+.\run-disk.ps1 -SyncStore -Network -LargeFiles -AllowRestart
+```
+
+The host downloads a snapshot from this branch over HTTPS before QEMU starts and reports byte progress in PowerShell. It checks the Ed25519 signature against store/feed.pub, rejects conflicting versions and older releases against the existing cache, then atomically caches the feed in dpm-local. Later launches recheck that cache. The guest sees the combined catalog at boot and checks each approved package hash. Install and update inside Devil Store. There is no background guest downloader. If offline, omit -SyncStore. Keep the Python dependency installed when using a cached feed.
+
+Release 1 is a one-time signed snapshot. No private key is in the repository or retained for future releases. To publish a successor, provision your own Ed25519 PEM key outside the repository, distribute its raw public key as hex through a trusted update to store/feed.pub and run `python feed.py --sign KEY --sequence 2 PATHS...` with every retained package version. Before rotating, back up the previous feed and keep its packages approved locally if needed. A cache signed under the previous key must be moved aside before sync. Changing the trusted key or deleting the cache resets the local release history.

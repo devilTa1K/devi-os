@@ -32,6 +32,7 @@ pub const SYS_OPEN: u64 = 13;
 pub const SYS_READ: u64 = 14;
 pub const SYS_CLOSE: u64 = 15;
 pub const SYS_GUI:u64=16;
+pub const CAP_DESKTOP:u32=CAP_GUI | (1<<11);
 pub const CAP_GUI:u32=1<<10;
 pub const FILTER_ALL: u32 = (1 << 17) - 2;
 
