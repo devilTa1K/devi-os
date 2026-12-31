@@ -135,5 +135,61 @@ def exercise(folder):
         login(p)
         check(p, "dpm run count", "not installed")
         check(p, "dpm run reverse", "bad package header")
+        graphical(p,folder,True)
+    with launch(13) as p:
+        login(p)
+        graphical(p,folder,False)
     assert hashlib.sha256(kernel.read_bytes()).digest()==before
     print("PASS: unchanged kernel across install, launch, update, tampering, reboot and removal")
+
+
+def graphical(p,folder,install):
+    from graphics_smoke import pixel
+    enter(p,"store")
+    ui=Desktop(p,folder)
+    ui.at(177,105,0xFFB78C)
+    for key in "devil":
+        keypress(p,key)
+    if install:
+        ui.at(194,225,0xFFCD75)
+        ui.click(774,235)
+        ui.at(194,225,MINT)
+        ui.click(774,309)
+    ui.at(194,299,MINT)
+    ui.click(774,235)
+    ui.at(162,98,0x78DFFF)
+    ui.at(154,570,MINT)
+    if install:
+        for key in "abc":
+            keypress(p,key)
+        ui.at(242,172,MINT)  # caret at column four
+        ui.at(154,570,0xFFCD75)
+        ui.click(862,98)
+        ui.at(272,299,MINT)  # dirty close dialog
+        ui.click(630,370)    # cancel
+        ui.click(818,142)
+        ui.at(154,570,MINT)
+    else:
+        ui.click(290,142)    # End
+        ui.at(242,172,MINT)
+    frame=ui.grab()
+    assert any(pixel(frame,x,y)==0xEAF1FF for x in range(214,240) for y in range(171,189))
+    save_png(frame,"devil-code")
+    ui.click(862,98)
+    ui.at(177,105,0xFFB78C)
+    ui.click(774,309)
+    ui.at(162,98,0x78DFFF)
+    if install:
+        ui.at(330,280,0xF6F8FC)
+        ui.click(244,142)  # red
+        ui.drag(300,280,66,0)
+        ui.at(330,280,0xE95268)
+        ui.click(730,142)  # clear
+        ui.at(330,280,0xF6F8FC)
+        ui.click(643,142)  # undo
+        ui.at(330,280,0xE95268)
+        ui.at(154,570,0xFFCD75)
+        ui.click(818,142)
+    ui.at(154,570,MINT)
+    save_png(ui.at(330,280,0xE95268),"devil-paint")
+    print("PASS: Devil Code and Devil Paint", "install / edit / save" if install else "cold boot reload")

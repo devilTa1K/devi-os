@@ -24,7 +24,9 @@ def check_name(name):
         raise ValueError("Use 1-15 lowercase letters, digits or hyphens. Start with a letter and avoid built-ins.")
 
 
-def pack(name, version, elf, keyboard=False):
+def pack(name, version, elf, keyboard=False, gui=False):
+    if gui and keyboard:
+        raise ValueError("Choose either window events or terminal input")
     check_name(name)
     if not 1 <= version <= 9999:
         raise ValueError("Version must be 1 through 9999")
@@ -32,7 +34,7 @@ def pack(name, version, elf, keyboard=False):
         raise ValueError("Expected a little-endian ELF64 file of at most 8160 bytes")
     if struct.unpack_from("<HH", elf, 16) != (2, 62):
         raise ValueError("Expected x86-64 ET_EXEC")
-    return HEADER.pack(MAGIC, version, name.encode(), 33 if keyboard else 1) + elf
+    return HEADER.pack(MAGIC, version, name.encode(), 1024 if gui else 33 if keyboard else 1) + elf
 
 
 def inspect(data):
@@ -40,7 +42,7 @@ def inspect(data):
         raise ValueError("Bad package length")
     magic, version, field, caps = HEADER.unpack_from(data)
     name = field.rstrip(b"\0").decode("ascii")
-    if pack(name, version, data[32:], caps == 33) != data:
+    if pack(name, version, data[32:], caps == 33, caps == 1024) != data:
         raise ValueError("Invalid package header")
     return name, version
 
@@ -119,12 +121,13 @@ def main():
     p.add_argument("version", type=int)
     p.add_argument("elf", type=Path)
     p.add_argument("output", type=Path)
+    p.add_argument("--gui", action="store_true")
     p.add_argument("--input", action="store_true")
     sub.add_parser("approve").add_argument("package", type=Path)
     sub.add_parser("catalog")
     args = parser.parse_args()
     if args.cmd == "pack":
-        data = pack(args.name, args.version, args.elf.read_bytes(), args.input)
+        data = pack(args.name, args.version, args.elf.read_bytes(), args.input, args.gui)
         if args.output.suffix != ".dapp":
             parser.error("Use a .dapp output file")
         atomic(args.output, data)

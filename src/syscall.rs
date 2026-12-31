@@ -31,7 +31,9 @@ pub const SYS_RECEIVE: u64 = 12;
 pub const SYS_OPEN: u64 = 13;
 pub const SYS_READ: u64 = 14;
 pub const SYS_CLOSE: u64 = 15;
-pub const FILTER_ALL: u32 = (1 << 16) - 2;
+pub const SYS_GUI:u64=16;
+pub const CAP_GUI:u32=1<<10;
+pub const FILTER_ALL: u32 = (1 << 17) - 2;
 
 // Results (returned in rax).
 pub const OK: u64 = 0;
@@ -123,6 +125,7 @@ extern "C" fn syscall_handler(num: u64, arg: u64, arg2: u64) -> u64 {
         };
     }
     let (needed, name): (u32, &[u8; 8]) = match num {
+        SYS_GUI => (CAP_GUI, b"WINDOW  "),
         SYS_PRINT => (CAP_PRINT, b"PRINT   "),
         SYS_NETWORK => (CAP_NETWORK, b"NETWORK "),
         SYS_FILES => (crate::fs::required_cap(arg), b"FILES   "),
@@ -153,6 +156,7 @@ extern "C" fn syscall_handler(num: u64, arg: u64, arg2: u64) -> u64 {
 
     let n = ALLOWED_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
     put_num(8, 17, n, WHITE);
+    if num == SYS_GUI {return crate::appwin::call(arg,arg2);}
     if num == SYS_FILES {
         return crate::fs::read(crate::scheduler::current_id(), arg);
     }

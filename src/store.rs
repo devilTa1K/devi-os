@@ -76,7 +76,7 @@ impl StoreUi {
                 Ok(msg)=>{
                     self.message=msg;
                     if op==b"remove" && self.installed && self.page>0 && n==self.page*4+1 {self.page-=1;}
-                    return op==b"run";
+                    return op==b"run" && msg!=b"window opened";
                 }
                 Err(e)=>self.message=e,
             }
@@ -99,7 +99,7 @@ impl StoreUi {
         if self.len==0 {c.text(x+296,y+63,b"Type to filter apps",DIM);}
         else {c.text(x+296,y+63,&self.query[..self.len],INK);}
         button(c,607,55,87,b"Clear",PANEL);
-        c.text(x+22,y+97,b"LOCAL CATALOG   /   Terminal apps   /   Operator home",DIM);
+        c.text(x+22,y+97,b"LOCAL CATALOG   /   Desktop + CLI   /   Operator home",DIM);
         let (rows,n)=match self.rows(){Ok(v)=>v,Err(msg)=>{c.text(x+26,y+160,msg,GOLD);return;}};
         if n==0 {c.text(x+30,y+165,b"No matching apps",DIM);}
         for (i,r) in rows.iter().enumerate(){
@@ -108,11 +108,11 @@ impl StoreUi {
             c.round(x+20,y+v-16,674,66,11,BASE);
             c.round(x+29,y+v-5,43,43,11,if r.installed>0{MINT}else{GOLD});
             c.text(x+46,y+v+7,&[r.info.name.bytes()[0].to_ascii_uppercase()],BASE);
-            c.text(x+85,y+v-6,r.info.name.bytes(),INK);
+            c.text(x+85,y+v-6,r.info.name.title(),INK);
             c.text(x+249,y+v-6,b"v",DIM);
             c.number(x+261,y+v-6,if r.installed>0 && r.installed!=u32::MAX{r.installed}else{r.info.version} as u64,MINT);
             let input=r.info.caps & crate::syscall::CAP_INPUT!=0;
-            c.text(x+85,y+v+20,if input {b"Print + keyboard"}else{b"Print only"},DIM);
+            c.text(x+85,y+v+20,if r.info.caps==crate::syscall::CAP_GUI {b"Window + app document"}else if input {b"Print + keyboard"}else{b"Print only"},DIM);
             if r.installed==u32::MAX {c.text(x+405,y+v+8,b"Blocked: check package",CORAL);continue;}
             if r.installed>0 {
                 if r.available>r.installed {button(c,355,v,101,b"Update",GOLD);}

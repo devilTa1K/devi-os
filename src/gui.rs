@@ -9,8 +9,13 @@ const MUTED:Color=0xa4b6cc;
 const SURFACE:Color=0x121e30;
 const PANEL:Color=0x203047;
 const MINT:Color=0x62eed3;
-const ACCENT:[Color;COUNT]=[MINT,0x89bbff,0xffcd75,0xff907d,0xb4a1ff,0x67dfaf,0xf7bb67,0x90dfed,0x9ed49b,0xffb78c];
-const NAME:[&[u8];COUNT]=[b"Workspace",b"Terminal",b"Notes",b"Calculator",b"System",b"Audit",b"Files",b"Settings",b"Web",b"Devil Store"];
+const ACCENT:[Color;COUNT]=[MINT,0x89bbff,0xffcd75,0xff907d,0xb4a1ff,0x67dfaf,0xf7bb67,0x90dfed,0x9ed49b,0xffb78c,0x78dfff,0xf3a6d4];
+const NAME:[&[u8];COUNT]=[b"Workspace",b"Terminal",b"Notes",b"Calculator",b"System",b"Audit",b"Files",b"Settings",b"Web",b"Devil Store",b"",b""];
+
+fn title(c:&mut Canvas,x:i32,y:i32,id:usize,col:Color){
+    if id>=APP {c.text(x,y,crate::appwin::name(id).title(),col);}
+    else {c.text(x,y,NAME[id],col);}
+}
 const KEYS:&[u8;18]=b"C%</789*456-123+0=";
 static FRAME:Mutex<Canvas>=Mutex::new(Canvas([0;W*H]));
 use crate::files::browser::Browser;
@@ -111,7 +116,7 @@ fn icon(c:&mut Canvas,id:usize,x:i32,y:i32) {
 }
 
 struct Ui {
-    windows:Windows, store:crate::store::StoreUi,
+    capture:Option<usize>, windows:Windows, store:crate::store::StoreUi,
     panel:u8, confirm:u8, deadline:u64, date:Option<crate::calendar::Date>,
     light:bool, wallpaper:u8, custom:u32, hex:[u8;6], digits:Option<usize>,
     plain:bool, fast:bool, bright:bool, tasks:bool, first:usize,
@@ -121,7 +126,7 @@ struct Ui {
 }
 impl Ui {
     const fn new()->Self {
-        Self{windows:Windows::new(),store:crate::store::StoreUi::new(),panel:0,confirm:0,deadline:0,date:None,light:false,wallpaper:0,custom:0,hex:[0;6],digits:None,plain:false,fast:false,bright:false,tasks:false,first:0,x:512,y:384,buttons:0,slot:0,note:[0;64],len:0,
+        Self{capture:None,windows:Windows::new(),store:crate::store::StoreUi::new(),panel:0,confirm:0,deadline:0,date:None,light:false,wallpaper:0,custom:0,hex:[0;6],digits:None,plain:false,fast:false,bright:false,tasks:false,first:0,x:512,y:384,buttons:0,slot:0,note:[0;64],len:0,
             dirty:false,notice:b"",expression:[0;28],count:0,result:false,error:false}
     }
 
@@ -208,6 +213,7 @@ impl Ui {
         }
         match self.windows.focus() {
             Some(TERM)=>return false,
+            Some(id) if id>=APP=>crate::appwin::send(id,1|((c as u64)<<8)),
             Some(STORE)=>self.store.key(c),
             Some(WEB)=>crate::web::key(c),
             Some(FILES)=>BROWSER.lock().key(c),
@@ -246,7 +252,7 @@ impl Ui {
     fn press(&mut self) {
         let (x,y)=(self.x,self.y);
         if self.top_click(x,y){return;}
-        if (696..756).contains(&y) && (DOCK..DOCK+78*COUNT as i32).contains(&x) {
+        if (696..756).contains(&y) && (DOCK..DOCK+78*APP as i32).contains(&x) {
             let id=((x-DOCK)/78) as usize;
             if self.windows.focus()==Some(id) {self.windows.items[id].hidden=true;}
             else {self.launch(id);}
@@ -259,6 +265,7 @@ impl Ui {
         if v<40 {
             let win=&mut self.windows.items[id];
             if u>=r.w-37 {
+                if id>=APP {crate::appwin::send(id,5);return;}
                 if id==FILES && !BROWSER.lock().close() {return;}
                 if id==NOTES && self.dirty { self.notice=b"Save or revert first"; return; }
                 win.open=false;
@@ -270,6 +277,10 @@ impl Ui {
         if u>=r.w-21 && v>=r.h-21 { self.windows.begin(id,x,y,true); return; }
         let (u,v)=(u-(r.w-DEFAULT[id].w)/2,v-(r.h-DEFAULT[id].h)/2);
         match id {
+            i if i>=APP=>{
+                self.capture=Some(i);
+                self.pointer(i,2);
+            }
             STORE=>if self.store.press(u,v) {self.launch(TERM);},
             WEB=>crate::web::press(u,v),
             FILES=>BROWSER.lock().press(u,v),
@@ -312,6 +323,14 @@ impl Ui {
         }
     }
 
+    fn pointer(&self,id:usize,kind:u64){
+        let r=self.windows.items[id].bounds();
+        let x=self.x-r.x-(r.w-DEFAULT[id].w)/2-12;
+        let y=self.y-r.y-(r.h-DEFAULT[id].h)/2-44;
+        if (0..720).contains(&x) && (0..468).contains(&y){
+            crate::appwin::send(id,kind|((x as u64)<<8)|((y as u64)<<24));
+        }
+    }
     fn event(&mut self,e:Motion)->bool {
         let speed=if self.fast {2} else {1};
         self.x=(self.x+e.dx*speed).clamp(0,W as i32-1);
@@ -327,6 +346,12 @@ impl Ui {
             self.windows.end();
             self.launch(HOME);
             return true;
+        }
+        if let Some(id)=self.capture {
+            if e.buttons&1==0 || self.windows.focus()!=Some(id) {
+                self.capture=None;
+                crate::appwin::send(id,4);
+            } else {self.pointer(id,3);}
         }
         if changed&1!=0 {
             if e.buttons&1!=0 {self.press();} else {self.windows.end();}
@@ -370,7 +395,7 @@ impl Ui {
         c.round(x+1,y+1,w-2,h-2,14,SURFACE);
         c.round(x+2,y+2,w-4,38,13,if active {PANEL} else {0x18253a});
         c.round(x+17,y+15,10,10,5,col);
-        c.text(x+39,y+11,NAME[id],INK);
+        title(c,x+39,y+11,id,INK);
         c.fill(x+w-93,y+24,12,2,MUTED);
         c.fill(x+w-60,y+15,12,12,MUTED);
         c.fill(x+w-58,y+17,8,8,PANEL);
@@ -394,6 +419,7 @@ impl Ui {
                 }
                 c.text(x+23,y+349,b"D: Store    F: files    P: settings    W: web",MUTED);
             }
+            i if i>=APP=>crate::appwin::draw(c,i,x+12,y+44),
             STORE=>self.store.draw(c,x,y),
             WEB=>crate::web::draw(c,x,y),
             FILES=>BROWSER.lock().draw(c,x,y),
@@ -523,7 +549,7 @@ impl Ui {
         c.text(49,9,b"Start",INK);
         if let Some(id)=self.windows.focus() {
             c.fill(160,9,1,18,0x465974);
-            c.text(180,9,NAME[id],ACCENT[id]);
+            title(c,180,9,id,ACCENT[id]);
         }
         c.text(494,9,b"Alerts",MUTED);
         c.text(631,9,b"Running",MUTED);
@@ -535,7 +561,7 @@ impl Ui {
         }
         c.round(DOCK-8,691,796,71,20,0x32435a);
         c.round(DOCK-7,692,794,69,19,0x111c2d);
-        for id in 0..COUNT {
+        for id in 0..APP {
             let x=DOCK+id as i32*78;
             if self.windows.focus()==Some(id) { c.round(x+7,697,64,56,13,0x31435d); }
             icon(c,id,x+18,702);
@@ -627,7 +653,7 @@ pub fn poll(queue:&ArrayQueue<Motion>,refresh:u8) {
     let mut ui=UI.lock();
     if let Some(date)=crate::calendar::rtc(){ui.date=Some(date);}
     let old=(ui.x,ui.y);
-    let mut full=refresh==2;
+    let mut full=crate::appwin::service(&mut ui.windows) || refresh==2;
     for _ in 0..128 {
         let Some(e)=queue.pop() else {break;};
         full|=ui.event(e);
@@ -652,13 +678,15 @@ impl Ui {
         }
         if self.panel==0 {return false;}
         match self.panel {
-            1 if (14..292).contains(&x) && (52..52+COUNT as i32*49).contains(&y)=>{
+            1 if (14..292).contains(&x) && (52..52+APP as i32*49).contains(&y)=>{
                 self.launch(((y-52)/49) as usize);
             }
             1 if (308..572).contains(&x) && (99..451).contains(&y)=>{
                 let name=crate::dpm::shortcuts()[((y-99)/44) as usize];
                 if name!=crate::dpm::Name::EMPTY {
-                    if let Err(msg)=crate::dpm::act(b"run",name) {
+                    let result=crate::dpm::act(b"run",name);
+                    if result==Ok(&b"window opened"[..]) {self.panel=0;return true;}
+                    if let Err(msg)=result {
                         crate::shell::clear_output();
                         crate::shell::out(msg,crate::RED);
                     }
@@ -666,7 +694,7 @@ impl Ui {
                 }
             }
             2 if (440..1000).contains(&x) && (55..410).contains(&y)=>self.launch(AUDIT),
-            3 if (610..1000).contains(&x) && (55..385).contains(&y)=>{
+            3 if (610..1000).contains(&x) && (55..451).contains(&y)=>{
                 let i=((y-55)/33) as usize;
                 if let Some(id)=(0..COUNT).filter(|&j| self.windows.items[j].open).nth(i) {
                     self.launch(id);
@@ -675,7 +703,7 @@ impl Ui {
             4 if (600..1004).contains(&x) && (122..165).contains(&y)=>{
                 let action=if x<802 {1} else {2};
                 if !crate::shell::operator_active() {self.confirm=3;return true;}
-                if self.dirty || BROWSER.lock().dirty() {self.confirm=4;return true;}
+                if self.windows.items[APP..].iter().any(|w|w.open) || self.dirty || BROWSER.lock().dirty() {self.confirm=4;return true;}
                 if action!=self.confirm || crate::interrupts::ticks()>self.deadline {
                     self.confirm=action;
                     self.deadline=crate::interrupts::ticks()+90;
@@ -713,7 +741,7 @@ impl Ui {
                         c.text(540,v+11,b">",MINT);
                     }
                 }
-                for i in 0..COUNT {
+                for i in 0..APP {
                     let y=52+i as i32*49;
                     icon(c,i,24,y+3);
                     c.text(84,y+15,NAME[i],INK);
@@ -732,10 +760,10 @@ impl Ui {
                 }
             }
             3=>{
-                c.round(605,43,400,351,12,SURFACE);
+                c.round(605,43,400,417,12,SURFACE);
                 for (i,id) in (0..COUNT).filter(|&j|self.windows.items[j].open).enumerate(){
                     let y=62+i as i32*33;
-                    c.text(630,y,NAME[id],INK);
+                    title(c,630,y,id,INK);
                     c.text(866,y,if self.windows.items[id].hidden {b"Minimized"}else{b"Open"},ACCENT[id]);
                 }
             }
@@ -743,7 +771,7 @@ impl Ui {
                 c.round(588,42,424,148,12,SURFACE);
                 let msg:&[u8]=match self.confirm {
                     3=>b"Sign in as operator first",
-                    4=>b"Save changes in Notes and Files",
+                    4=>b"Save edits and close Store apps",
                     1|2 if crate::interrupts::ticks()<=self.deadline=>b"Click same button again to confirm",
                     _=>b"Virtual machine power",
                 };

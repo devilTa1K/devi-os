@@ -17,7 +17,7 @@ class Packages(unittest.TestCase):
 
     def test_shipped_catalog(self):
         packages, approvals = dpm.collect(dpm.ROOT)
-        for name in ("upper", "count", "reverse"):
+        for name in ("upper", "count", "reverse", "devil-code", "devil-paint"):
             data = (dpm.ROOT / "store" / (name + "-1.dapp")).read_bytes()
             self.assertEqual(dpm.inspect(data), (name, 1))
             self.assertEqual(dpm.digest(data), approvals[name + "-1"])
@@ -61,3 +61,12 @@ class Packages(unittest.TestCase):
     def test_unapproved_file_ignored(self):
         self.file.write_bytes(dpm.pack("demo", 1, self.elf))
         self.assertEqual(len(dpm.catalog(self.root)), 16)
+
+    def test_gui_permissions(self):
+        data = dpm.pack("canvas", 1, self.elf, gui=True)
+        self.assertEqual(dpm.inspect(data), ("canvas", 1))
+        self.assertEqual(dpm.HEADER.unpack_from(data)[3], 1024)
+        with self.assertRaises(ValueError):
+            dpm.pack("canvas", 1, self.elf, True, True)
+        with self.assertRaises(ValueError):
+            dpm.inspect(data[:28] + (1025).to_bytes(4, "little") + data[32:])

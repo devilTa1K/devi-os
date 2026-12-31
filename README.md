@@ -10,7 +10,7 @@ Try the [new desktop walkthrough](TESTING.md#try-the-new-desktop). For optional 
 
 ## Devil Store
 
-[Install native apps without rebuilding the kernel](PACKAGES.md). Log in as operator and type `store`, or try `dpm install upper` followed by `run upper`. The local catalog includes upper, reverse and count.
+[Install native apps without rebuilding the kernel](PACKAGES.md). Log in as operator and type `store`, or try `dpm install upper` followed by `run upper`. The local catalog includes upper, reverse, count, Devil Code and Devil Paint. Build graphical packages with the [window SDK](sdk/README.md).
 
 ## Desktop
 

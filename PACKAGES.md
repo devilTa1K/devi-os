@@ -1,6 +1,6 @@
 # Devil Store and DPM
 
-Devil Store installs native x86-64 DevilTalk console programs into the operator home. The catalog comes from the host when QEMU starts. Installation, launch, updates and removal happen inside the running guest. Neither a network connection nor the Web helper is required.
+Devil Store installs native x86-64 DevilTalk graphical and console programs into the operator home. The catalog comes from the host when QEMU starts. Installation, launch, updates and removal happen inside the running guest. Neither a network connection nor the Web helper is required.
 
 ## First launch on Windows
 
@@ -44,7 +44,7 @@ dpm update upper
 dpm remove upper
 ```
 
-Use `dpm run NAME` or `run NAME`. Lists show four rows. Try `dpm list 4` or `dpm search e 4` for more. A star marks an installed app. An exclamation mark indicates a blocked entry. The available version must be higher for an update. Removal affects future launches. A process already in memory can finish.
+Use `dpm run NAME` or `run NAME`. Lists show four rows. Try `dpm list 4` or `dpm search e 4` for more. A star marks an installed app. An exclamation mark indicates a blocked entry. The available version must be higher for an update. Close a graphical app before updating or removing it. Running console programs can finish.
 
 ## Add your own app without rebuilding DevilTalk
 
@@ -59,12 +59,12 @@ python .\dpm.py approve target\shout.dapp
 .\run-disk.ps1 -SkipBuild -LargeFiles
 ```
 
-In the guest sign in, then run `dpm install shout` and `run shout`. To update, repeat with a higher version and a new ELF, restart QEMU with `-SkipBuild` and run `dpm update shout`. The host catalog refreshes when QEMU starts. The guest skips packages that fail ELF validation. You can install any number of its available apps without restarting. The three shipped programs have their source and linker script in `store/`. Rebuild with `sh store/build.sh` on x86-64 Linux with GCC, binutils and Python. Compiler versions can change the hashes. Review any rebuilt binaries before updating the corresponding pins.
+In the guest sign in, then run `dpm install shout` and `run shout`. To update, repeat with a higher version and a new ELF, restart QEMU with `-SkipBuild` and run `dpm update shout`. The host catalog refreshes when QEMU starts. The guest skips packages that fail ELF validation. You can install any number of its available apps without restarting. The three console programs have their source and linker script in `store/`. Rebuild with `sh store/build.sh` on x86-64 Linux with GCC, binutils and Python. Compiler versions can change the hashes. Review any rebuilt binaries before updating the corresponding pins.
 
 ## Limits and trust
 
 - A package is a 32-byte header plus at most 8160 bytes of ELF. Header fields use little-endian format `<8sI16sI` for magic `DTDAPP01`, version, zero-padded name and capability mask. The guest validates segment bounds, entry point, page counts and W^X using its normal ELF loader.
-- Only console output (mask 1) or console output and foreground line input (mask 33) are available. The app starts in ring 3 with a private address space. The launch audit includes the image hash and capability mask. Keep the exact approved packages for `python check-images.py serial.log` to verify exported launches. The console ABI uses int 0x80 with rax 6 for write, 8 for line input and 7 for exit. rdi holds the buffer address or exit status. rsi holds the byte count. See `store/apps.c`.
+- Choose console output (1), console output and foreground line input (33), or window and app document (1024). The app starts in ring 3 with a private address space. The launch audit includes the image hash and capability mask. Keep the exact approved packages for `python check-images.py serial.log` to verify exported launches. The console ABI uses int 0x80 with rax 6 for write, 8 for line input and 7 for exit. rdi holds the buffer address or exit status. rsi holds the byte count. See `store/apps.c`.
 - The launcher accepts up to 16 available apps and 128 approved version hashes. It sends the local catalog and SHA-256 approval list through QEMU fw_cfg. Approved packages are stored as NAME.dapp in the operator home. Keep the approval entries for installed versions, even if their source file is removed. Packages with unknown hashes cannot run. Avoid manually renaming or editing these files.
 - Only approve code you trust. Approval pins exact bytes. There is no third-party publisher signature verification, online repository or automatic download. Anyone controlling the host or approval files controls trust. The private home is unencrypted. The shared Files editor does not manage installed programs.
 - A missing catalog, missing operator disk, invalid ELF or invalid approval blocks execution. Operator sessions expire. Log in again when needed. The existing per-boot process limit applies.
@@ -72,3 +72,12 @@ In the guest sign in, then run `dpm install shout` and `run shout`. To update, r
 ## Checks
 
 Run `python -m unittest -v test_dpm` for local packaging checks. The network CI job also uses disposable QEMU disks, a disposable login and the same kernel for installation, execution, offline relaunch, version changes, damaged packages, graphical installation and removal. Never use CI credentials or CI disks for your personal VM.
+
+## Graphical packages
+
+Build the kernel once for the window service. After that you can add approved graphical packages without a kernel rebuild. Log in, open Devil Store, type `devil`, then install and open either app. Launch from Store, Start, or the graphical Terminal. Reopening a running package brings its existing window forward. Use Running to restore minimized windows. Two graphical packages can run together.
+
+- **Devil Code** edits a single ASCII scratch buffer of up to 7,900 bytes. Click to position the cursor or use the arrows, Enter, Tab and Backspace. Top and End jump across the document. The editor highlights basic punctuation, comments, strings and numbers. It has no compiler or project directory.
+- **Devil Paint** provides a 112 × 64 canvas at 6× zoom. Select one of eight colors, click the brush size to cycle through three widths, then drag. Erase paints white. Undo restores the previous stroke or clear.
+
+Use Save before logout or session expiry. The window close button offers Save, Discard and Cancel for modified documents. Saved documents remain in the operator home as `devil-code.gui` and `devil-paint.gui` after reboot or package removal. Unsaved edits are lost on session expiry, forced shutdown or process termination. These are app-specific binary files. Keep them intact. See the [graphical SDK](sdk/README.md) to build your own.

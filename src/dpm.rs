@@ -20,6 +20,9 @@ struct Catalog {
 pub struct Name([u8;16]);
 impl Name {
     pub const EMPTY:Self=Self([0;16]);
+    pub fn title(&self)->&[u8] {
+        match self.bytes() {b"devil-code"=>b"Devil Code",b"devil-paint"=>b"Devil Paint",s=>s}
+    }
     pub fn bytes(&self)->&[u8] {self.0.split(|&b|b==0).next().unwrap_or_default()}
     pub fn parse(s:&[u8])->Result<Self> {
         if s.is_empty() || s.len()>15 || !s[0].is_ascii_lowercase() ||
@@ -49,7 +52,7 @@ fn header(data:&[u8])->Result<Info> {
     let version=word(&data[8..]);
     let caps=word(&data[28..]);
     if !(1..=9999).contains(&version) {return Err(b"bad app version");}
-    if caps!=CAP_PRINT && caps!=(CAP_PRINT|CAP_INPUT) {return Err(b"permission denied");}
+    if caps!=crate::syscall::CAP_GUI && caps!=CAP_PRINT && caps!=(CAP_PRINT|CAP_INPUT) {return Err(b"permission denied");}
     Ok(Info{name,version,caps})
 }
 
@@ -167,6 +170,7 @@ pub fn act(op:&[u8],name:Name)->Result<&'static [u8]> {
     let mut s=files::app_home()?;
     let c=CATALOG.lock();
     if c.end==0 {return Err(b"no trusted catalog");}
+    if matches!(op,b"update"|b"remove") && crate::appwin::running(name){return Err(b"close app first");}
     let old=c.installed(&s,name)?;
     let (path,n)=name.path();
     let path=&path[..n];
@@ -194,6 +198,10 @@ pub fn act(op:&[u8],name:Name)->Result<&'static [u8]> {
             x86_64::instructions::interrupts::without_interrupts(||{
                 if !operator_active(){return Err(&b"operator only: login"[..]);}
                 if !crate::input::available(){return Err(&b"keyboard busy"[..]);}
+                if info.caps==crate::syscall::CAP_GUI {
+                    crate::appwin::launch(name,&s,&raw[32..])?;
+                    return Ok(&b"window opened"[..]);
+                }
                 crate::loader::load(&raw[32..],info.caps,PROCESS).map_err(|e|e.name())?;
                 if info.caps & CAP_INPUT!=0 {
                     crate::input::set_foreground(crate::scheduler::last_thread_id());

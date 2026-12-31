@@ -48,6 +48,7 @@ mod desktop;
 mod video;
 mod font;
 mod canvas;
+mod appwin;
 mod gui;
 mod dpm;
 mod store;

@@ -453,6 +453,7 @@ fn overflow() {
 
 
 fn end_session(reason: u64) {
+    crate::appwin::logout();
     crate::services::reset_channel();
     *HISTORY.lock()=crate::history::History::new();
     crate::files::shared();
