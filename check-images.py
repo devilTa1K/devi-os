@@ -65,11 +65,31 @@ def launches(lines):
     chain.finish()
 
 
-def check(lines, images):
+def approved_images(root):
+    """Measure the ELF payload, after authenticating the full local container."""
+    import dpm
+    _, pins = dpm.collect(root)
+    result = {}
+    for folder in (root / "store", root / "dpm-local"):
+        for key, pin in pins.items():
+            path = folder / (key + ".dapp")
+            if not path.is_file():
+                continue
+            data = path.read_bytes()
+            if dpm.digest(data) != pin:
+                raise ValueError(f"package digest mismatch: {key}")
+            _, _, _, caps = dpm.HEADER.unpack_from(data)
+            result.setdefault((dpm.digest(data[32:]), caps), path.name)
+    return result
+
+
+def check(lines, images, packages=None):
     records = list(launches(lines))
     if not records:
         raise ValueError("no measured launches")
     for tid, caps, digest in records:
+        if packages is not None and (digest, caps) in packages:
+            continue
         if digest not in images:
             raise ValueError(f"thread {tid}: unknown image {digest}")
         if caps != EXPECTED.get(images[digest]):
@@ -85,8 +105,10 @@ if __name__ == "__main__":
     try:
         images = {hashlib.sha256(p.read_bytes()).hexdigest(): p.name
                   for p in folder.iterdir() if p.name in EXPECTED}
+        packages = approved_images(folder.parent.parent)
         with args.log.open(encoding="ascii") as stream:
-            for tid, caps, digest in check(stream, images):
-                print(f"t{tid} {images[digest]} caps={caps} SHA-256={digest}")
+            for tid, caps, digest in check(stream, images, packages):
+                label = packages.get((digest, caps), images.get(digest))
+                print(f"t{tid} {label} caps={caps} SHA-256={digest}")
     except (ValueError, OSError, struct.error) as error:
         parser.error(str(error))

@@ -42,6 +42,12 @@ def exercise(folder):
                       b"DT-STAFF-V1-QEMU".ljust(1 << 20,b"\0"))
     cat = folder / "apps.cat"
     shutil.copytree(dpm.ROOT / "store", folder / "store")
+    # A pinned but malformed ELF cannot be installed or hide the valid apps.
+    bad = bytearray((folder / "store/upper-1.dapp").read_bytes()[32:])
+    bad[24:32] = bytes(8)  # entry outside executable code
+    rejected = folder / "invalid.dapp"
+    rejected.write_bytes(dpm.pack("invalid", 1, bytes(bad)))
+    dpm.approve(rejected, folder)
     cat.write_bytes(dpm.catalog(folder))
 
     def launch(n):
@@ -53,6 +59,7 @@ def exercise(folder):
         check(p, "dpm search upp", "upper")
         check(p, "dpm install calc", "invalid app name")
         check(p, "dpm install missing", "not in catalog")
+        check(p, "dpm install invalid", "not in catalog")
         check(p, "dpm install upper", "installed")
         check(p, "dpm install upper", "already installed")
         check(p, "dpm update upper", "already current")
@@ -82,6 +89,8 @@ def exercise(folder):
         check(p, "dpm remove upper", "removed")
         check(p, "dpm run upper", "not installed")
         check(p, "home", "operator home")
+        check(p, "hex reverse.dapp ff", "saved to disk")
+        check(p, "dpm run reverse", "unapproved package")
         check(p, "put reverse.dapp broken", "saved to disk")
         check(p, "dpm run reverse", "bad package header")
         check(p, "shared", "shared files")
@@ -109,6 +118,14 @@ def exercise(folder):
         enter(p, "store")
         ui=Desktop(p,folder)
         ui.at(177,105,0xFFB78C)
+        ui.click(68,20)
+        ui.at(332,119,MINT)
+        ui.click(400,119)
+        ui.at(118,107,0x89BBFF)
+        keypress(p,"esc")
+        ui.click(902,723)
+        ui.at(177,105,0xFFB78C)
+        print("PASS: installed Start shortcut opens in Terminal")
         ui.click(666,234)
         ui.at(629,230,0xFF907D)
         ui.click(666,234)

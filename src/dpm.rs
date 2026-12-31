@@ -71,15 +71,17 @@ impl Catalog {
         if pins>PINS || count>LIMIT || 16+32*pins>len {return Err(BAD);}
         self.end=16+32*pins;
         let mut pos=self.end;
-        for i in 0..count {
+        for _ in 0..count {
             if pos+4>len {return Err(BAD);}
             let size=word(&self.data[pos..]) as usize;
             pos+=4;
             if size>8192 || size>len-pos {return Err(BAD);}
-            let m=self.verify(&self.data[pos..pos+size])?;
-            if self.source(m.name).is_some(){return Err(BAD);}
-            self.rows[i]=(pos,size);
-            self.count+=1;
+            // A rejected source must not disable unrelated installed apps.
+            if let Ok(m)=self.verify(&self.data[pos..pos+size]) {
+                if self.source(m.name).is_some(){return Err(BAD);}
+                self.rows[self.count]=(pos,size);
+                self.count+=1;
+            }
             pos+=size;
         }
         if pos!=len {return Err(BAD);}
@@ -246,4 +248,17 @@ pub fn command(arg:&[u8]){
         Ok(_)=>{}
         Err(e)=>out(e,crate::RED),
     }
+}
+
+/// A small, uncached Start menu snapshot. Never expose private names to guests.
+pub fn shortcuts()->[Name;8] {
+    let mut names=[Name::EMPTY;8];
+    let mut i=0;
+    let _=browse(|row|{
+        if i<names.len() && row.installed>0 && row.installed!=u32::MAX {
+            names[i]=row.info.name;
+            i+=1;
+        }
+    });
+    names
 }

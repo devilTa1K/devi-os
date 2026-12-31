@@ -23,7 +23,7 @@ Omit `-SkipBuild` when updating the kernel. The launcher needs Python 3.9 or new
 
 ## Install an app
 
-Run `login` and enter the local operator passphrase at the masked prompt. Type `store` or select **Start → Devil Store**. In Workspace, D opens the Store. Type to filter by name. Choose **Install** and then **Open**. Console input goes to the running app in Terminal. Escape cancels a pending read. Reopen the Store from the dock. **Installed** shows installed packages. Click **Remove**, then **Confirm** within five seconds to delete one.
+Run `login` and enter the local operator passphrase at the masked prompt. Type `store` or select **Start → Devil Store**. In Workspace, D opens the Store. Type to filter by name. Choose **Install** and then **Open**. Console input goes to the running app in Terminal. Escape cancels a pending read. Start shows up to eight installed shortcuts. Reopen the Store from the dock. **Installed** shows installed packages. Click **Remove**, then **Confirm** within five seconds to delete one.
 
 | App | Try entering | Expected output |
 |---|---|---|
@@ -59,12 +59,12 @@ python .\dpm.py approve target\shout.dapp
 .\run-disk.ps1 -SkipBuild -LargeFiles
 ```
 
-In the guest sign in, then run `dpm install shout` and `run shout`. To update, repeat with a higher version and a new ELF, restart QEMU with `-SkipBuild` and run `dpm update shout`. The host catalog refreshes when QEMU starts. You can install any number of its available apps without restarting. The three shipped programs have their source and linker script in `store/`. Rebuild with `sh store/build.sh` on x86-64 Linux with GCC, binutils and Python. Compiler versions can change the hashes. Review any rebuilt binaries before updating the corresponding pins.
+In the guest sign in, then run `dpm install shout` and `run shout`. To update, repeat with a higher version and a new ELF, restart QEMU with `-SkipBuild` and run `dpm update shout`. The host catalog refreshes when QEMU starts. The guest skips packages that fail ELF validation. You can install any number of its available apps without restarting. The three shipped programs have their source and linker script in `store/`. Rebuild with `sh store/build.sh` on x86-64 Linux with GCC, binutils and Python. Compiler versions can change the hashes. Review any rebuilt binaries before updating the corresponding pins.
 
 ## Limits and trust
 
 - A package is a 32-byte header plus at most 8160 bytes of ELF. Header fields use little-endian format `<8sI16sI` for magic `DTDAPP01`, version, zero-padded name and capability mask. The guest validates segment bounds, entry point, page counts and W^X using its normal ELF loader.
-- Only console output (mask 1) or console output and foreground line input (mask 33) are available. The app starts in ring 3 with a private address space. The launch audit includes the image hash and capability mask. The console ABI uses int 0x80 with rax 6 for write, 8 for line input and 7 for exit. rdi holds the buffer address or exit status. rsi holds the byte count. See `store/apps.c`.
+- Only console output (mask 1) or console output and foreground line input (mask 33) are available. The app starts in ring 3 with a private address space. The launch audit includes the image hash and capability mask. Keep the exact approved packages for `python check-images.py serial.log` to verify exported launches. The console ABI uses int 0x80 with rax 6 for write, 8 for line input and 7 for exit. rdi holds the buffer address or exit status. rsi holds the byte count. See `store/apps.c`.
 - The launcher accepts up to 16 available apps and 128 approved version hashes. It sends the local catalog and SHA-256 approval list through QEMU fw_cfg. Approved packages are stored as NAME.dapp in the operator home. Keep the approval entries for installed versions, even if their source file is removed. Packages with unknown hashes cannot run. Avoid manually renaming or editing these files.
 - Only approve code you trust. Approval pins exact bytes. There is no third-party publisher signature verification, online repository or automatic download. Anyone controlling the host or approval files controls trust. The private home is unencrypted. The shared Files editor does not manage installed programs.
 - A missing catalog, missing operator disk, invalid ELF or invalid approval blocks execution. Operator sessions expire. Log in again when needed. The existing per-boot process limit applies.

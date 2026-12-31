@@ -655,6 +655,16 @@ impl Ui {
             1 if (14..292).contains(&x) && (52..52+COUNT as i32*49).contains(&y)=>{
                 self.launch(((y-52)/49) as usize);
             }
+            1 if (308..572).contains(&x) && (99..451).contains(&y)=>{
+                let name=crate::dpm::shortcuts()[((y-99)/44) as usize];
+                if name!=crate::dpm::Name::EMPTY {
+                    if let Err(msg)=crate::dpm::act(b"run",name) {
+                        crate::shell::clear_output();
+                        crate::shell::out(msg,crate::RED);
+                    }
+                    self.launch(TERM);
+                }
+            }
             2 if (440..1000).contains(&x) && (55..410).contains(&y)=>self.launch(AUDIT),
             3 if (610..1000).contains(&x) && (55..385).contains(&y)=>{
                 let i=((y-55)/33) as usize;
@@ -690,6 +700,19 @@ impl Ui {
         match self.panel {
             1=>{
                 c.round(12,41,282,514,12,SURFACE);
+                let apps=crate::dpm::shortcuts();
+                if apps[0]!=crate::dpm::Name::EMPTY {
+                    let count=apps.iter().take_while(|n|**n!=crate::dpm::Name::EMPTY).count();
+                    c.round(303,41,274,68+44*count as i32,12,SURFACE);
+                    c.text(323,63,b"Installed apps",MUTED);
+                    for (i,name) in apps[..count].iter().enumerate() {
+                        let v=99+i as i32*44;
+                        c.round(310,v,260,40,7,PANEL);
+                        c.round(325,v+13,14,14,7,MINT);
+                        c.text(357,v+11,name.bytes(),INK);
+                        c.text(540,v+11,b">",MINT);
+                    }
+                }
                 for i in 0..COUNT {
                     let y=52+i as i32*49;
                     icon(c,i,24,y+3);

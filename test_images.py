@@ -36,3 +36,16 @@ class Measurements(unittest.TestCase):
         for bad in (lines[1:], [lines[0].replace(" 33 ", " 1 ")] + lines[1:]):
             with self.assertRaises(ValueError):
                 check(bad, images)
+
+
+    def test_package_measurement(self):
+        module = runpy.run_path(str(Path(__file__).with_name("check-images.py")))
+        root = Path(__file__).resolve().parent
+        packages = module["approved_images"](root)
+        raw = (root / "store" / "upper-1.dapp").read_bytes()
+        sha = hashlib.sha256(raw[32:]).digest()
+        parts = [(14+i, 9, n) for i, n in enumerate(struct.unpack(">4Q", sha))]
+        self.assertEqual(check(stream([(2, 9, 33)] + parts), {}, packages),
+                         [(9, 33, sha.hex())])
+        with self.assertRaises(ValueError):
+            check(stream([(2, 9, 97)] + parts), {}, packages)
