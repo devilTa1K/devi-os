@@ -12,6 +12,9 @@ use core::panic::PanicInfo;
 use x86_64::structures::paging::{OffsetPageTable, Translate};
 use x86_64::VirtAddr;
 
+mod audio;
+mod media;
+mod media_format;
 mod allocator;
 mod gdt;
 mod elf;
@@ -292,6 +295,7 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
 
     video::prepare(&mut mapper, &mut frame_allocator, nx);
     let _ = rtl::prepare(phys_offset, &mut frame_allocator);
+    media::prepare(phys_offset, &mut frame_allocator);
     memory::install(mapper, frame_allocator);
     memory::record_kernel_p4();
     memory::frame_selftest();

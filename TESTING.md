@@ -261,3 +261,25 @@ qemu-system-x86_64 -machine pc -cpu max -m 128M -boot d -cdrom target/deviltalk.
 ```
 
 The smoke test creates temporary disks and deliberately corrupts only those copies. It checks the launch menu, arithmetic, messaging, the last valid snapshot, refusal after both copies are damaged and ISO boot. ISO generation refuses to overwrite an existing file. To choose a different output, use `python make_iso.py --output target/deviltalk-test.iso`. The ISO uses ISOLINUX and MEMDISK for legacy BIOS boot. The first ISO build (including the smoke test) downloads the [Syslinux 6.03 archive](https://www.kernel.org/pub/linux/utils/boot/syslinux/syslinux-6.03.tar.xz) and verifies its SHA-256 before reading the three BIOS components. For offline use place the same archive in target/ first. The upstream Syslinux license applies to those components. Keep local test images private. With a notes-disk build and no notes drive, writes are disabled. Use QEMU only. No UEFI or physical installation is supported.
+
+## Media and sound
+
+From the repository in Windows PowerShell after the initial setup, use the same disk and network flags you normally use. For example, with a local clip and a QEMU build with DirectSound support, run
+
+```powershell
+.\run-disk.ps1 -Audio -Media ".\clip.avi" -Network -LargeFiles
+```
+
+Omit `-Media` to start empty. QEMU reads the selected file at startup via fw_cfg. The guest retains a read-only copy up to 4 MiB until shutdown. Anyone using this VM can see the attachment. The regular shared Files limits still apply to files on disk. Media also works without `-Audio` for images and silent video. With audio enabled, QEMU exposes an AC'97 output device and the PC speaker. **Beep** tests the speaker separately from media volume. Start with low host volume.
+
+1. Enter `desk`, then press **M** from Workspace or click the pink play tile. Open a file in shared Files, or choose **Attached** to return to the startup file.
+2. Use Space for play/pause, S for stop, L for loop, M for mute. Click the timeline to seek. In Fit mode the left/right arrows seek by one second and up/down change gain. Use + and - for fixed zoom levels, arrows to pan and 0 for Fit.
+3. Click the top volume indicator to mute playback. Hover over the dock for labels. The leftmost monitor hides or restores visible windows. Minimized playback continues. Close Media to stop it.
+
+The guest reads uncompressed Windows BMP (1/4/8/24/32 bits, up to 4096 per side), mono or stereo PCM WAV (8 or 16 bit at 8–48 kHz), and AVI with raw BGR24 video first and optional PCM second. AVI uses a flat movi list, up to 600 frames and 1024 audio chunks. Compressed formats including MP4/H.264, MP3, PNG and JPEG require conversion. For a small test from your own video, use FFmpeg on the host and choose a new output filename.
+
+```powershell
+ffmpeg -n -i input.mp4 -map 0:v:0 -map "0:a:0?" -t 6 -vf "scale=160:90,fps=10" -c:v rawvideo -pix_fmt bgr24 -c:a pcm_s16le -ar 16000 -ac 1 clip.avi
+```
+
+Run `python -m unittest discover` with host Rust installed for parser and window tests. After the disk build, `python graphics_smoke.py` includes `python media_smoke.py`. The latter uses disposable disks, VGA pixel checks and QEMU WAV capture of a synthetic 500 Hz test signal. It checks the guest AC'97 path independently of host speakers. Check DirectSound and the separate Beep control by ear on Windows.

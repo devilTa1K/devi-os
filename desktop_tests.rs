@@ -39,3 +39,19 @@ mod wan {
 #[path="src/web.rs"] mod web;
 #[path="src/calendar.rs"] mod calendar;
 #[path="src/http.rs"] mod http;
+
+#[path="src/media_format.rs"]
+mod media_format;
+#[test]
+fn restore_only_previously_visible_windows(){
+    use windows::*;
+    let mut w=Windows::new();
+    w.raise(FILES);w.items[FILES].hidden=true;
+    w.raise(MEDIA);w.raise(APP+3);w.toggle_desktop();
+    assert_eq!(w.focus(),None);
+    w.items[APP+3].open=false;
+    w.toggle_desktop();
+    assert_eq!(w.focus(),Some(MEDIA));
+    assert!(w.items[FILES].hidden);
+    assert!(!w.items[APP+3].open);
+}

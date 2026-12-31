@@ -168,6 +168,8 @@ extern "C" fn timer_handler(current_rsp: u64) -> u64 {
         let ticks = TICKS.fetch_add(1, Ordering::Relaxed) + 1;
         crate::put_num(24, 14, ticks, crate::GRAY);
         crate::wan::on_tick();
+        crate::audio::tick(ticks);
+        crate::media::tick();
         if ticks % 12 == 0 { crate::mouse::redraw(); }
     }
 

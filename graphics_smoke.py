@@ -241,4 +241,7 @@ def smoke(exe):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qemu", default="qemu-system-x86_64")
-    smoke(parser.parse_args().qemu)
+    args = parser.parse_args()
+    smoke(args.qemu)
+    from media_smoke import exercise
+    exercise(args.qemu)

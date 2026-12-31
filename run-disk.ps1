@@ -1,5 +1,5 @@
 # QEMU only. Use a dedicated regular file, never a physical drive.
-param([switch]$SyncStore, [switch]$Network, [switch]$LargeFiles, [switch]$PrepareOnly, [switch]$AllowRestart, [switch]$SkipBuild)
+param([switch]$Audio, [string]$Media, [switch]$SyncStore, [switch]$Network, [switch]$LargeFiles, [switch]$PrepareOnly, [switch]$AllowRestart, [switch]$SkipBuild)
 $ErrorActionPreference = "Stop"
 Push-Location $PSScriptRoot
 try {
@@ -67,7 +67,11 @@ try {
     Initialize-GuestImage 'deviltalk-homes.img' 'DT-ADMIN-V1-QEMU' 'DT-STAFF-V1-QEMU'
     if ($PrepareOnly) { return }
     $nic = @("-nic", "none")
-    if ($Network) { $nic = @("-nic", "user,model=rtl8139") }
+    if ($Network) {
+        python .\tls\roots.py
+        if ($LASTEXITCODE) { throw 'TLS root export failed' }
+        $nic = @("-nic", "user,model=rtl8139", "-fw_cfg", "name=opt/deviltalk/roots,file=target/tls-roots.bin")
+    }
     # Keep the previous host capture before QEMU opens serial.log for writing.
     $serial = Join-Path $PSScriptRoot 'serial.log'
     if (Test-Path -LiteralPath $serial) {
@@ -86,6 +90,21 @@ try {
     }
     $reset = @("-no-reboot")
     if ($AllowRestart) { $reset = @() }
-    & qemu-system-x86_64 @nic @reset -fw_cfg "name=opt/deviltalk/apps,file=target/devil-store.cat" -machine pc -vga std -cpu max -smp 1 -serial file:serial.log -drive "format=raw,if=ide,index=0,snapshot=on,file=$boot" -drive "format=raw,if=ide,index=1,file=deviltalk-notes.img" -drive "format=raw,if=ide,index=2,file=$shared" -drive "format=raw,if=ide,index=3,file=deviltalk-homes.img"
+    $machine = "pc"
+    $sound = @()
+    $mediaArgs = @()
+    if ($Audio) {
+        $machine = "pc,pcspk-audiodev=devsound"
+        $sound = @("-audiodev","dsound,id=devsound","-device","AC97,audiodev=devsound")
+    }
+    if ($Media) {
+        $item = Get-Item -LiteralPath $Media -ErrorAction Stop
+        if (!($item -is [IO.FileInfo]) -or $item.Length -lt 1 -or $item.Length -gt 4194304) {
+            throw 'Choose one media file up to 4 MiB'
+        }
+        $filename = $item.FullName.Replace(',',',,')
+        $mediaArgs = @("-fw_cfg","name=opt/deviltalk/media,file=$filename")
+    }
+    & qemu-system-x86_64 @nic @reset @sound @mediaArgs -fw_cfg "name=opt/deviltalk/apps,file=target/devil-store.cat" -machine $machine -vga std -cpu max -smp 1 -serial file:serial.log -drive "format=raw,if=ide,index=0,snapshot=on,file=$boot" -drive "format=raw,if=ide,index=1,file=deviltalk-notes.img" -drive "format=raw,if=ide,index=2,file=$shared" -drive "format=raw,if=ide,index=3,file=deviltalk-homes.img"
     if ($LASTEXITCODE) { throw "QEMU exited with code $LASTEXITCODE" }
 } finally { Pop-Location }

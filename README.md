@@ -8,6 +8,10 @@ Start with [Windows setup and the QEMU checklist](TESTING.md). For a persistent 
 
 Try the [new desktop walkthrough](TESTING.md#try-the-new-desktop). For optional dynamic storage and networking, run `.\run-disk.ps1 -LargeFiles -Network`. The first conversion preserves V1. Later V1 and V2 writes are independent.
 
+## Media
+
+Start with `.\run-disk.ps1 -Audio`, type `desk`, then press **M**. Open a BMP, PCM WAV or raw AVI from Files, or attach one file up to 4 MiB with `-Media`. See [playback and controls](TESTING.md#media-and-sound).
+
 ## Devil Store
 
 [Install native apps without rebuilding the kernel](PACKAGES.md). Log in as operator and type `store`, or try `dpm install upper` followed by `run upper`. The local catalog includes upper, reverse, count, Devil Code 2 and Devil Paint 2. [Optional signed sync](PACKAGES.md#optional-signed-store-sync) adds Memo. Build graphical packages with the [window SDK](sdk/README.md).

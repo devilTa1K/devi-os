@@ -117,13 +117,15 @@ def enter(proc, line):
 
 
 @contextlib.contextmanager
-def boot(folder, exe, number, optical=False, files=False, network=False, allow_restart=False, catalog=False):
+def boot(folder, exe, number, optical=False, files=False, network=False, allow_restart=False, catalog=False, media=False):
     medium = (["-boot", "d", "-cdrom", "deviltalk.iso"] if optical else
               ["-drive", "format=raw,if=ide,index=0,snapshot=on,file=boot.bin"])
-    with subprocess.Popen([exe, "-machine", "pc", "-cpu", "max", "-smp", "1",
+    with subprocess.Popen([exe, "-machine", "pc,pcspk-audiodev=aud" if media else "pc", "-cpu", "max", "-smp", "1",
                            "-display", "none", "-vga", "std", "-nic", "user,model=rtl8139" if network else "none", "-qmp", "stdio", *([] if allow_restart else ["-no-reboot"]),
                            "-serial", f"file:serial{number}.log",
                            *medium,
+                           *(["-audiodev","wav,id=aud,path=capture.wav,out.frequency=48000",
+                              "-device","AC97,audiodev=aud","-fw_cfg","name=opt/deviltalk/media,file=sample.avi"] if media else []),
                            *(["-fw_cfg","name=opt/deviltalk/roots,file=roots.bin"] if network and (folder/"roots.bin").exists() else []),
                            *(["-fw_cfg", "name=opt/deviltalk/apps,file=apps.cat"] if catalog else []),
                            *(["-drive", "format=raw,if=ide,index=3,file=homes.img"] if network else []),

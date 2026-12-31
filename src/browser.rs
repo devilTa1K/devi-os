@@ -44,6 +44,7 @@ impl Browser {
         self.status=b"";
         if s.tree.directory(id) { self.dir=id; self.page=0; return; }
         let bytes=&s.data[id][..s.tree.nodes[id].size as usize];
+        if crate::media::open(bytes,s.tree.nodes[id].name()){self.status=b"Opened in Media";return;}
         if bytes.iter().any(|&b| b!=10 && !(32..127).contains(&b)) {
             self.status=b"Binary file - use dump in Terminal";
             return;
