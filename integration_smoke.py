@@ -167,6 +167,24 @@ def network(folder):
                 self.wfile.write(b"HTTP/1.0 200 OK\r\nContent-Length: 12\r\n\r\nhttp-host-ok")
 
     local = ("127.0.0.1", 0)
+    import ssl
+    import subprocess
+    from tls.roots import pack
+    def cert(*args):
+        subprocess.run(["openssl",*args],cwd=folder,check=True,stderr=subprocess.DEVNULL)
+    cert("req","-x509","-newkey","rsa:2048","-nodes","-days","2","-subj","/CN=Temporary test root",
+         "-addext","basicConstraints=critical,CA:TRUE","-keyout","ca.key","-out","ca.pem")
+    cert("req","-newkey","rsa:2048","-nodes","-subj","/CN=host.qemu","-keyout","site.key","-out","site.csr")
+    (folder/"ext").write_text("subjectAltName=DNS:host.qemu\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n")
+    cert("x509","-req","-days","2","-in","site.csr","-CA","ca.pem","-CAkey","ca.key",
+         "-CAcreateserial","-out","site.pem","-extfile","ext")
+    (folder/"roots.bin").write_bytes(pack([ssl.PEM_cert_to_DER_cert((folder/"ca.pem").read_text())]))
+    ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(folder/"site.pem",folder/"site.key")
+    secure=socketserver.TCPServer(local,Web)
+    secure.socket=ctx.wrap_socket(secure.socket,server_side=True)
+    tls_port=secure.server_address[1]
+    threading.Thread(target=secure.serve_forever,daemon=True).start()
     with socketserver.UDPServer(local, Echo) as udp, socketserver.TCPServer(local, Web) as http:
         for server in (udp, http):
             threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -191,6 +209,9 @@ def network(folder):
                 check(p, "udp 10.0.2.2 0 bad", "invalid address")
                 check(p, f"udp 10.0.2.2 {udp.server_address[1]} hello", "guest-to-host-ok")
                 check(p, f"get 10.0.2.2 {http.server_address[1]} /test", "http-host-ok")
+                check(p, f"https host.qemu {tls_port} /test", "http-host-ok")
+                check(p, f"https gateway.qemu {tls_port} /test", "TLS certificate rejected")
+                print("PASS: guest TLS verified a disposable CA and rejected a wrong hostname")
                 check(p, "dhcp", "DHCP 10.0.2.")
                 check(p, f"udp 10.0.2.2 {udp.server_address[1]} hello", "guest-to-host-ok")
                 enter(p, f"udp 10.0.2.2 {udp.server_address[1]} silent")
@@ -326,6 +347,8 @@ def network(folder):
                 assert p.wait(timeout=12) == 0
                 print("PASS: operator restart, fresh login and ACPI shutdown")
         finally:
+            secure.shutdown()
+            secure.server_close()
             udp.shutdown()
             http.shutdown()
 

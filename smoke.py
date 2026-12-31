@@ -124,6 +124,7 @@ def boot(folder, exe, number, optical=False, files=False, network=False, allow_r
                            "-display", "none", "-vga", "std", "-nic", "user,model=rtl8139" if network else "none", "-qmp", "stdio", *([] if allow_restart else ["-no-reboot"]),
                            "-serial", f"file:serial{number}.log",
                            *medium,
+                           *(["-fw_cfg","name=opt/deviltalk/roots,file=roots.bin"] if network and (folder/"roots.bin").exists() else []),
                            *(["-fw_cfg", "name=opt/deviltalk/apps,file=apps.cat"] if catalog else []),
                            *(["-drive", "format=raw,if=ide,index=3,file=homes.img"] if network else []),
                            *(["-drive", "format=raw,if=ide,index=2,file=files.img"] if files else []),

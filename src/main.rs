@@ -39,6 +39,8 @@ mod tree;
 mod files;
 mod rtl;
 mod wan;
+mod tls;
+mod http;
 mod web;
 mod page;
 mod reader;
@@ -294,6 +296,7 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
     memory::frame_selftest();
     memory::teardown_selftest();
     dpm::init();
+    tls::init();
     loader::selftest();
     elf::self_test();
     loader::show_lost();

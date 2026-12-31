@@ -23,3 +23,4 @@ mod wan {pub fn submit(_:&[u8],_:&[u8],_:bool)->Result<(),&'static [u8]>{Ok(())}
 #[path="src/windows.rs"] mod windows;
 #[path="src/web.rs"] mod web;
 #[path="src/calendar.rs"] mod calendar;
+#[path="src/http.rs"] mod http;

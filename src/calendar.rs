@@ -35,16 +35,21 @@ impl Date {
 }
 
 #[cfg(not(test))]
-pub fn rtc()->Option<Date> {
+pub fn rtc()->Option<Date> {rtc_seconds().map(|t|t.0)}
+
+#[cfg(not(test))]
+pub fn rtc_seconds()->Option<(Date,u32)> {
     use x86_64::instructions::{interrupts,port::Port};
     interrupts::without_interrupts(|| {
         // SAFETY: PC CMOS index/data pair, NMI left enabled. No IRQ handler uses CMOS.
         let read=|r:u8| unsafe {Port::<u8>::new(0x70).write(r);Port::<u8>::new(0x71).read()};
-        let sample=||[read(2),read(4),read(7),read(8),read(9),read(11)];
+        let sample=||([read(2),read(4),read(7),read(8),read(9),read(11)],read(0));
         if read(10)&128!=0 {return None;}
         let a=sample();
         if a!=sample() || read(10)&128!=0 {return None;}
-        Date::decode(a)
+        let sec=if a.0[5]&4!=0 {a.1}else{(a.1>>4)*10+(a.1&15)};
+        if sec>=60{return None;}
+        Some((Date::decode(a.0)?,sec as u32))
     })
 }
 

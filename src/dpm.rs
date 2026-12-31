@@ -110,7 +110,7 @@ impl Catalog {
 
 // QEMU fw_cfg file directory: big-endian count, 64-byte entries.
 // Read once on the bootstrap CPU, before interrupts or user code.
-fn firmware(dst:&mut [u8])->Option<usize> {
+pub(crate) fn firmware(name:&[u8],dst:&mut [u8])->Option<usize> {
     use x86_64::instructions::port::Port;
     let select=|v:u16|unsafe{Port::<u16>::new(0x510).write(v)};
     let read=|buf:&mut [u8]|{
@@ -123,7 +123,7 @@ fn firmware(dst:&mut [u8])->Option<usize> {
     select(0x19);read(&mut buf);
     for _ in 0..u32::from_be_bytes(buf).min(512) {
         let mut row=[0u8;64];read(&mut row);
-        if !row[8..].starts_with(b"opt/deviltalk/apps\0") {continue;}
+        if !row[8..].starts_with(name) {continue;}
         let len=u32::from_be_bytes(row[..4].try_into().ok()?) as usize;
         let key=u16::from_be_bytes([row[4],row[5]]);
         if !(0x20..0x4000).contains(&key) || len>dst.len(){return None;}
@@ -135,7 +135,7 @@ fn firmware(dst:&mut [u8])->Option<usize> {
 
 pub fn init(){
     let mut c=CATALOG.lock();
-    if let Some(n)=firmware(&mut c.data) {
+    if let Some(n)=firmware(b"opt/deviltalk/apps\0",&mut c.data) {
         if c.init(n).is_err(){c.count=0;c.end=0;}
     }
 }

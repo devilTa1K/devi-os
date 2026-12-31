@@ -224,7 +224,7 @@ fn run(line: &[u8]) {
             for entry in h.recent().take(4) { out(entry,WHITE); }
         }
         b"help" => help(),
-        b"wan" | b"get" | b"udp" | b"resolve" | b"dhcp" | b"reply" => crate::wan::command(cmd, arg, operator),
+        b"wan" | b"https" | b"get" | b"udp" | b"resolve" | b"dhcp" | b"reply" => crate::wan::command(cmd, arg, operator),
         b"net" => network(arg, operator),
         b"home" if signed_in => crate::files::select_home(!operator),
         b"home" => out(b"login required for home", RED),

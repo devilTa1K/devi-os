@@ -54,7 +54,7 @@ impl Link {
         if self.epoch!=EPOCH.load(Acquire) || !crate::shell::operator_active() {
             return Err(b"request cancelled");
         }
-        if ticks().saturating_sub(self.start) > 18*8 {return Err(b"network timeout");}
+        if ticks().saturating_sub(self.start) > 18*20 {return Err(b"network timeout");}
         let mut card=CARD.lock();
         if !card.enabled {return Err(b"network disabled");}
         card.budget=12;
@@ -85,6 +85,10 @@ impl Link {
     }
 
     async fn address(&mut self, name: &str) -> Result<IpAddress> {
+        // QEMU user-mode networking exposes the host at the gateway.
+        if name.eq_ignore_ascii_case("host.qemu") || name.eq_ignore_ascii_case("gateway.qemu"){
+            return Ok(IpAddress::v4(10,0,2,2));
+        }
         if let Ok(ip) = name.parse::<core::net::Ipv4Addr>() { return Ok(IpAddress::Ipv4(ip)); }
         if name.is_empty() || name.split('.').any(|s| s.is_empty() || s.len()>63 ||
             s.starts_with('-') || s.ends_with('-') ||
@@ -125,40 +129,43 @@ impl Link {
         }
     }
 
-    async fn http(&mut self, peer: IpEndpoint, host: &str, path: &str) -> Result<()> {
-        if !path.starts_with('/') || !path.bytes().all(|c| c.is_ascii_graphic()) {
-            return Err(b"get HOST [PORT] [/path]");
-        }
-        let request = format!("GET {path} HTTP/1.0\r\nHost: {host}:{}\r\nConnection: close\r\n\r\n", peer.port);
-        let mut socket = tcp::Socket::new(tcp::SocketBuffer::new(vec![0;4096]),
-                                          tcp::SocketBuffer::new(vec![0;1024]));
-        socket.connect(self.iface.context(), peer, self.port).map_err(|_| INVALID)?;
-        let mut set = SocketSet::new(vec![]);
-        let h = set.add(socket);
-        let mut reply = vec![0;4096];
-        let (mut sent, mut used) = (0,0);
-        loop {
+    async fn http(&mut self,peer:IpEndpoint,host:&str,path:&str,secure:bool)->Result<()> {
+        if !path.starts_with('/') || !path.bytes().all(|c|c.is_ascii_graphic()){return Err(INVALID);}
+        let request=format!("GET {path} HTTP/1.0\r\nHost: {host}:{}\r\nUser-Agent: DevilTalk/0.4\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",peer.port);
+        let mut session=if secure{Some(crate::tls::Session::new(host)?)}else{None};
+        let mut socket=tcp::Socket::new(tcp::SocketBuffer::new(vec![0;5840]),tcp::SocketBuffer::new(vec![0;4096]));
+        socket.connect(self.iface.context(),peer,self.port).map_err(|_|INVALID)?;
+        let mut set=SocketSet::new(vec![]);
+        let h=set.add(socket);
+        let mut reply=vec![0;crate::http::WIRE];
+        let (mut sent,mut used)=(0,0);
+        let closed=loop{
             self.poll(&mut set).await?;
-            let sock = set.get_mut::<tcp::Socket>(h);
-            if sock.can_send() && sent < request.len() {
-                sent += sock.send_slice(&request.as_bytes()[sent..]).map_err(|_| FAILED)?;
-            }
-            if sock.can_recv() {
-                used += sock.recv_slice(&mut reply[used..]).map_err(|_| FAILED)?;
-            }
-            if used == reply.len() || !sock.is_active() || (sent > 0 && !sock.may_recv()) {
-                if used == reply.len() { sock.abort(); } else { sock.close(); }
+            let sock=set.get_mut::<tcp::Socket>(h);
+            let done=if let Some(tls)=session.as_mut(){
+                tls.step(sock,request.as_bytes(),&mut reply,&mut used)?
+            }else{
+                if sock.can_send() && sent<request.len(){
+                    sent+=sock.send_slice(&request.as_bytes()[sent..]).map_err(|_|FAILED)?;
+                }
+                if sock.can_recv(){used+=sock.recv_slice(&mut reply[used..]).map_err(|_|FAILED)?;}
+                false
+            };
+            let fin=matches!(sock.state(),tcp::State::CloseWait|tcp::State::TimeWait) && !sock.can_recv();
+            if done || used==reply.len() || fin || !sock.is_active(){
+                if used==reply.len(){sock.abort();}else{sock.close();}
                 self.poll(&mut set).await?;
-                break;
+                break done || (!secure && fin);
             }
-            core::hint::spin_loop();
-        }
-        let data = &reply[..used];
-        let header = data.windows(4).position(|s| s == b"\r\n\r\n").ok_or(FAILED)?;
-        if !data.starts_with(b"HTTP/") { return Err(FAILED); }
-        self.result.line(data.split(|&b| b == b'\r').next().unwrap_or_default(), CYAN);
-        self.result.body.extend_from_slice(&data[header+4..]);
-        for line in data[header+4..].chunks(27).take(3) { self.result.line(line, WHITE); }
+        };
+        if used==0{return Err(b"connection closed");}
+        let parsed=crate::http::parse(&mut reply[..used],closed)?;
+        self.result.line(&reply[..parsed.status],CYAN);
+        self.result.complete=parsed.ok && parsed.complete;
+        reply.copy_within(parsed.start..parsed.end,0);
+        reply.truncate(parsed.end-parsed.start);
+        for line in reply.chunks(27).take(3){self.result.line(line,WHITE);}
+        self.result.body=reply;
         Ok(())
     }
 
@@ -175,8 +182,8 @@ impl Link {
             self.result.line(format!("{ip}").as_bytes(), CYAN);
             return Ok(());
         }
-        let (port, body) = if cmd == b"get" && (rest.starts_with('/') || rest.is_empty()) {
-            (80, rest)
+        let (port, body) = if matches!(cmd,b"get"|b"https") && (rest.starts_with('/') || rest.is_empty()) {
+            (if cmd==b"https"{443}else{80}, rest)
         } else {
             let (p, body) = rest.split_once(' ').unwrap_or((rest, ""));
             (p.parse::<u16>().ok().filter(|&v| v > 0).ok_or(INVALID)?, body)
@@ -187,7 +194,7 @@ impl Link {
             || self.local==v4 || matches!(v4.octets(), [10,0,2,0|255]) { return Err(INVALID); }
         let peer = IpEndpoint::new(addr, port);
         if cmd == b"udp" { self.udp(peer, body.as_bytes()).await }
-        else { self.http(peer, host, if body.is_empty() { "/" } else { body }).await }
+        else { self.http(peer, host, if body.is_empty() { "/" } else { body },cmd==b"https").await }
     }
 }
 
@@ -195,9 +202,9 @@ use core::{task::Poll, sync::atomic::{AtomicBool, AtomicU64, Ordering::*}};
 use futures_util::task::AtomicWaker;
 use spin::Mutex;
 
-struct Reply { body:alloc::vec::Vec<u8>, rows:[([u8;27],u8);4], used:usize }
+struct Reply { complete:bool, body:alloc::vec::Vec<u8>, rows:[([u8;27],u8);4], used:usize }
 impl Reply {
-    const fn new()->Self { Self {body:alloc::vec::Vec::new(),rows:[([0;27],0);4],used:0} }
+    const fn new()->Self { Self {complete:false,body:alloc::vec::Vec::new(),rows:[([0;27],0);4],used:0} }
     fn line(&mut self,bytes:&[u8],color:u8) {
         if self.used==4 {return;}
         let n=bytes.len().min(27);
@@ -249,7 +256,7 @@ pub async fn worker() {
             Ok::<Reply,&'static [u8]>(link.result)
         }.await;
         if job.epoch==EPOCH.load(Acquire) && crate::shell::operator_active() {
-            let code=match job.cmd {b"udp"=>2,b"get"=>3,b"dhcp"=>6,_=>4};
+            let code=match job.cmd {b"udp"=>2,b"get"|b"https"=>3,b"dhcp"=>6,_=>4};
             audit::record(audit::LINK,0,if result.is_ok(){code}else{5});
             let response=match result {
                 Ok(r)=>{
@@ -324,7 +331,7 @@ pub fn submit(cmd:&[u8],arg:&[u8],web:bool)->Result<()> {
     if !crate::shell::operator_active() {return Err(b"operator only: login");}
     if !CARD.lock().enabled {return Err(b"run wan on in Terminal");}
     if BUSY.swap(true,AcqRel) {return Err(b"one request at a time");}
-    let cmd:&'static [u8]=match cmd {b"udp"=>b"udp",b"get"=>b"get",b"dhcp"=>b"dhcp",_=>b"resolve"};
+    let cmd:&'static [u8]=match cmd {b"udp"=>b"udp",b"get"=>b"get",b"https"=>b"https",b"dhcp"=>b"dhcp",_=>b"resolve"};
     let mut job=Job{web,cmd,data:[0;crate::reader::LIMIT],len:arg.len(),epoch:EPOCH.load(Acquire),sequence:COMMAND.load(Relaxed)};
     job.data[..arg.len()].copy_from_slice(arg);
     *QUEUE.lock()=Some(job);
