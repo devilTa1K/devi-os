@@ -49,6 +49,7 @@ mod video;
 mod font;
 mod canvas;
 mod gui;
+mod calendar;
 mod windows;
 mod pointer;
 mod mouse;
@@ -184,6 +185,7 @@ fn show_memory_panel(boot_info: &'static BootInfo, mapper: &OffsetPageTable) {
 
     put_str(4, 54, b"-- MEMORY --", CYAN);
     put_str(5, 54, b"Usable RAM:", GRAY);
+    gui::set_ram(usable_bytes);
     put_num(5, 64, usable_bytes / (1024 * 1024), WHITE);
     put_str(5, 77, b"MB", GRAY);
     put_str(6, 54, b"Phys map at:", GRAY);

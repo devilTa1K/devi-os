@@ -1,6 +1,29 @@
 //! Clipped, allocation-free XRGB drawing primitives.
 use crate::video::{W,H};
 pub type Color = u32;
+use core::sync::atomic::{AtomicBool,Ordering};
+pub static LIGHT:AtomicBool=AtomicBool::new(false);
+fn palette(c:Color)->Color {
+    if !LIGHT.load(Ordering::Relaxed){return c;}
+    match c {
+        0x121e30|0x111c2d=>0xf6f9ff,
+        0x09121f|0x080f1c|0x132338=>0xe9eff7,
+        0x203047|0x18253a|0x31435d|0x423b32=>0xd1dfef,
+        0xf1f5fd=>0x112139,0xa4b6cc=>0x425675,
+        _=>c,
+    }
+}
+fn ink(c:Color)->Color {
+    if !LIGHT.load(Ordering::Relaxed){return c;}
+    match c {
+        0xff837e|0xff907d=>0x9e2d25,
+        0xffcd75|0xf7bb67=>0x804a00,
+        0x62eed3|0x90e59c|0x67dfaf|0x9ed49b=>0x006356,
+        0x89bbff|0xb4a1ff|0x90dfed=>0x284f9a,
+        0x09121f|0x121e30|0x080f1c=>0x112139,
+        _=>palette(c),
+    }
+}
 pub struct Canvas(pub [u32; W*H]);
 
 pub fn blend(a: Color, b: Color, t: u32) -> Color {
@@ -10,6 +33,7 @@ pub fn blend(a: Color, b: Color, t: u32) -> Color {
 
 impl Canvas {
     pub fn fill(&mut self,x:i32,y:i32,w:i32,h:i32,c:Color) {
+        let c=palette(c);
         let a = x.max(0);
         let b = (x+w).min(W as i32);
         if b <= a { return; }
@@ -42,6 +66,7 @@ impl Canvas {
     }
 
     pub fn text(&mut self,x:i32,y:i32,s:&[u8],color:Color) {
+        let color=ink(color);
         for (i,&ch) in s.iter().enumerate() {
             let left=x+i as i32*10;
             if ch==32 || left<0 || left+10>W as i32 || y<0 || y+18>H as i32 { continue; }

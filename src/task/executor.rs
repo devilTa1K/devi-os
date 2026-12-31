@@ -65,11 +65,11 @@ impl Executor {
     /// Interrupts are disabled while checking, so a wake-up cannot slip
     /// in between the check and the sleep.
     fn sleep_if_idle(&self) {
-        use x86_64::instructions::interrupts::{self, enable_and_hlt};
+        use x86_64::instructions::interrupts;
 
         interrupts::disable();
         if self.task_queue.is_empty() {
-            enable_and_hlt();
+            crate::interrupts::sleep_until_irq();
         } else {
             interrupts::enable();
         }

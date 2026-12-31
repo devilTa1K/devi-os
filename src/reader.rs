@@ -11,7 +11,7 @@ pub fn route(input: &[u8], search: bool) -> Result<(Vec<u8>, bool), &'static [u8
         return Err(b"Enter a host or search term");
     }
     let prefix = search && !arg.starts_with(b"?");
-    if search || arg.starts_with(b"?") || arg.starts_with(b"wiki ") || arg.starts_with(b"https://") {
+    if search || arg.starts_with(b"!") || arg.starts_with(b"link ") || arg.starts_with(b"?") || arg.starts_with(b"wiki ") || arg.starts_with(b"https://") {
         if prefix && arg.len() == 64 { return Err(b"Search limit: 63 characters"); }
         if arg == b"?" { return Err(b"Enter a search term"); }
         let mut out = BRIDGE.to_vec();

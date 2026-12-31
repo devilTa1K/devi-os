@@ -145,8 +145,25 @@ extern "C" fn timer_entry() {
     );
 }
 
+// Sample whether the interrupted thread was halted in a kernel idle loop.
+static SLEEPERS:AtomicU64=AtomicU64::new(0);
+static IDLE:AtomicU64=AtomicU64::new(0);
+static BUSY_PERCENT:AtomicU64=AtomicU64::new(0);
+pub fn cpu_percent()->u64 {BUSY_PERCENT.load(Ordering::Relaxed)}
+pub fn sleep_until_irq() {
+    let bit=1u64.checked_shl(crate::scheduler::current_id() as u32).unwrap_or(0);
+    SLEEPERS.fetch_or(bit,Ordering::Relaxed);
+    x86_64::instructions::interrupts::enable_and_hlt();
+    SLEEPERS.fetch_and(!bit,Ordering::Relaxed);
+}
 extern "C" fn timer_handler(current_rsp: u64) -> u64 {
     let slice = SLICES.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+    let bit=1u64.checked_shl(crate::scheduler::current_id() as u32).unwrap_or(0);
+    if SLEEPERS.load(Ordering::Relaxed)&bit!=0 {IDLE.fetch_add(1,Ordering::Relaxed);}
+    if slice%288==0 {
+        let idle=IDLE.swap(0,Ordering::Relaxed).min(288);
+        BUSY_PERCENT.store((288-idle)*100/288,Ordering::Relaxed);
+    }
     if slice % PER_TICK == 0 {
         let ticks = TICKS.fetch_add(1, Ordering::Relaxed) + 1;
         crate::put_num(24, 14, ticks, crate::GRAY);

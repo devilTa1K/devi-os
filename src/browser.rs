@@ -24,6 +24,8 @@ impl Browser {
             buf:[0;MAX],len:0,caret:0,dirty:false,status:b"" }
     }
 
+    pub fn dirty(&self)->bool {self.dirty}
+
     pub fn close(&mut self) -> bool {
         if self.dirty { self.status=b"Save or discard first"; return false; }
         self.mode=Mode::Browse;

@@ -323,7 +323,7 @@ pub extern "C" fn monitor() -> ! {
             draw_panel();
         }
         // No lock is held. Sleep until the next interrupt instead of spinning.
-        x86_64::instructions::hlt();
+        crate::interrupts::sleep_until_irq();
     }
 }
 
@@ -475,29 +475,3 @@ pub fn copy_to_user(dst: u64, max: usize) -> usize {
         n
     })
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

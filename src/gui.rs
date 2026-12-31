@@ -105,6 +105,8 @@ fn icon(c:&mut Canvas,id:usize,x:i32,y:i32) {
 
 struct Ui {
     windows:Windows,
+    panel:u8, confirm:u8, deadline:u64, date:Option<crate::calendar::Date>,
+    light:bool, wallpaper:u8,
     plain:bool, fast:bool, bright:bool, tasks:bool, first:usize,
     x:i32, y:i32, buttons:u8,
     slot:u8, note:[u8;64], len:usize, dirty:bool, notice:&'static [u8],
@@ -112,7 +114,7 @@ struct Ui {
 }
 impl Ui {
     const fn new()->Self {
-        Self{windows:Windows::new(),plain:false,fast:false,bright:false,tasks:false,first:0,x:512,y:384,buttons:0,slot:0,note:[0;64],len:0,
+        Self{windows:Windows::new(),panel:0,confirm:0,deadline:0,date:None,light:false,wallpaper:0,plain:false,fast:false,bright:false,tasks:false,first:0,x:512,y:384,buttons:0,slot:0,note:[0;64],len:0,
             dirty:false,notice:b"",expression:[0;28],count:0,result:false,error:false}
     }
 
@@ -140,6 +142,7 @@ impl Ui {
     }
 
     fn launch(&mut self,id:usize) {
+        self.panel=0;self.confirm=0;
         if id==NOTES && !self.dirty {self.load_note(self.slot);}
         self.windows.raise(id);
     }
@@ -171,6 +174,7 @@ impl Ui {
     }
 
     fn key(&mut self,c:char)->bool {
+        self.panel=0;self.confirm=0;
         if c=='\u{1b}' {
             let terminal=self.windows.focus()==Some(TERM);
             self.windows.end();
@@ -181,7 +185,7 @@ impl Ui {
             Some(TERM)=>return false,
             Some(WEB)=>crate::web::key(c),
             Some(FILES)=>BROWSER.lock().key(c),
-            Some(SETTINGS) if matches!(c,'1'..='3')=>self.setting(c as usize-'1' as usize),
+            Some(SETTINGS) if matches!(c,'1'..='5')=>self.setting(c as usize-'1' as usize),
             Some(CALC) if c.is_ascii()=>self.calc(c as u8),
             Some(NOTES)=>match c {
                 '\n'=>self.save(),
@@ -207,12 +211,15 @@ impl Ui {
             0=>self.plain=!self.plain,
             1=>self.fast=!self.fast,
             2=>self.bright=!self.bright,
+            3=>self.light=!self.light,
+            4=>{self.wallpaper=(self.wallpaper+1)%3;self.plain=false;},
             _=>{}
         }
     }
 
     fn press(&mut self) {
         let (x,y)=(self.x,self.y);
+        if self.top_click(x,y){return;}
         if (696..756).contains(&y) && (DOCK..DOCK+78*COUNT as i32).contains(&x) {
             let id=((x-DOCK)/78) as usize;
             if self.windows.focus()==Some(id) {self.windows.items[id].hidden=true;}
@@ -240,8 +247,8 @@ impl Ui {
             WEB=>crate::web::press(u,v),
             FILES=>BROWSER.lock().press(u,v),
             SETTINGS=>{
-                for i in 0..3 {
-                    if Rect::new(22,84+i*72,480,58).has(u,v) {self.setting(i as usize);}
+                for i in 0..5 {
+                    if Rect::new(22,84+i*54,480,48).has(u,v) {self.setting(i as usize);}
                 }
             }
             SYSTEM=>{
@@ -358,7 +365,7 @@ impl Ui {
                     let label=NAME[i+1];
                     c.text(u+82-label.len() as i32*5,v+77,label,INK);
                 }
-                c.text(x+23,y+349,b"Esc: terminal   F: files   P: settings   W: web",MUTED);
+                c.text(x+23,y+349,b"Start: all apps    F: files   P: settings   W: web",MUTED);
             }
             WEB=>crate::web::draw(c,x,y),
             FILES=>BROWSER.lock().draw(c,x,y),
@@ -367,17 +374,18 @@ impl Ui {
                 for (i,(label,enabled)) in [
                     (&b"Low-detail background"[..],self.plain),
                     (b"Double pointer speed",self.fast),
-                    (b"Bright yellow pointer",self.bright)
+                    (b"Bright yellow pointer",self.bright),
+                    (b"Light desktop",self.light),
+                    (match self.wallpaper {1=>&b"Wallpaper / Lagoon"[..],2=>b"Wallpaper / Violet",_=>b"Wallpaper / Dusk"}, self.wallpaper!=0)
                 ].iter().enumerate() {
-                    let v=y+84+i as i32*72;
-                    c.round(x+22,v,480,58,11,PANEL);
-                    c.number(x+38,v+19,i as u64+1,MUTED);
-                    c.text(x+71,v+19,label,INK);
-                    c.round(x+418,v+14,64,30,14,if *enabled {MINT} else {0x44516a});
-                    c.round(x+if *enabled {454} else {422},v+18,22,22,10,SURFACE);
+                    let v=y+84+i as i32*54;
+                    c.round(x+22,v,480,48,11,PANEL);
+                    c.number(x+38,v+15,i as u64+1,MUTED);
+                    c.text(x+71,v+15,label,INK);
+                    c.round(x+418,v+9,64,30,14,if *enabled {MINT} else {0x44516a});
+                    c.round(x+if *enabled {454} else {422},v+13,22,22,10,SURFACE);
                 }
-                c.text(x+25,y+312,b"Click a row or use 1, 2, 3 to toggle.",MUTED);
-                c.text(x+25,y+340,b"1024 x 768    PS/2    QEMU Standard VGA",MUTED);
+                c.text(x+25,y+354,b"1-4: toggle     5: cycle wallpaper",MUTED);
             }
             TERM=>terminal(c,x,y),
             CALC=>{
@@ -434,12 +442,14 @@ impl Ui {
                 c.text(x+281,y+315,b"Overview",MINT);
             }
             SYSTEM=>{
-                let (total,live)=crate::scheduler::thread_stats();
+                let (_,live)=crate::scheduler::thread_stats();
+                let total=RAM.load(Ordering::Relaxed)/1024;
+                let used=total.saturating_sub(crate::memory::frames_free() as u64*4);
                 for (k,(label,value)) in [
-                    (&b"Threads started"[..],total as u64), (b"Live threads",live as u64),
-                    (b"Reaped",crate::scheduler::reaped_total()),
-                    (b"Free frames",crate::memory::frames_free() as u64),
-                    (b"Timer ticks",crate::interrupts::ticks()),
+                    (&b"CPU busy % (sampled)"[..],crate::interrupts::cpu_percent()),
+                    (b"RAM used KiB",used), (b"RAM usable KiB",total),
+                    (b"Heap free KiB",crate::allocator::heap_free() as u64/1024),
+                    (b"Live threads",live as u64),
                 ].iter().enumerate(){
                     let v=y+62+k as i32*43;
                     c.text(x+26,v,label,MUTED); c.number(x+267,v,*value,INK);
@@ -465,18 +475,29 @@ impl Ui {
     }
 
     fn draw(&self,c:&mut Canvas) {
-        if self.plain { c.fill(0,0,1024,768,0x132338); } else { wallpaper(c); }
+        if self.plain { c.fill(0,0,1024,768,0x132338); }
+        else if self.wallpaper==0 {wallpaper(c);}
+        else {
+            let (a,b)=if self.wallpaper==1 {(0x073347,0x219785)}else{(0x181839,0x875493)};
+            for y in 0..768 {c.fill(0,y,1024,1,blend(a,b,(y/3) as u32));}
+            for i in 0..7 {
+                let d=480-i*58;
+                c.round(540+i*29,130+i*29,d,d,d/2,blend(a,b,((i*89+110)%256) as u32));
+            }
+        }
         c.fill(0,0,1024,36,0x09121f);
         c.line(18,10,26,24,MINT); c.line(26,24,34,10,MINT);
         c.line(23,10,29,19,INK);
-        c.text(49,9,b"DevilTalk",INK);
+        c.text(49,9,b"Start",INK);
         if let Some(id)=self.windows.focus() {
             c.fill(160,9,1,18,0x465974);
             c.text(180,9,NAME[id],ACCENT[id]);
         }
-        c.text(724,9,if crate::mouse::enabled() {b"PS/2 online"} else {b"Keyboard"},MUTED);
-        c.text(874,9,b"UP",MUTED);
-        c.number(909,9,crate::interrupts::ticks()/18,INK);
+        c.text(494,9,b"Alerts",MUTED);
+        c.text(631,9,b"Running",MUTED);
+        c.text(773,9,b"Power",MUTED);
+        if let Some(date)=self.date {c.text(911,9,&date.clock(),INK);}
+        else {c.text(911,9,b"--:--",MUTED);}
         for &id in &self.windows.order {
             if self.windows.items[id].visible() {self.window(c,id);}
         }
@@ -490,9 +511,11 @@ impl Ui {
                 c.round(x+32,749,14,3,1,if self.windows.items[id].hidden {MUTED} else {ACCENT[id]});
             }
         }
+        self.top_panel(c);
     }
 
     fn present(&self,full:bool,input:bool,old:(i32,i32)) {
+        crate::canvas::LIGHT.store(self.light,Ordering::Relaxed);
         let mut c=FRAME.lock();
         if full {
             self.draw(&mut c);
@@ -550,6 +573,7 @@ pub fn handle(c:char)->bool {
         crate::mouse::redraw();
         return false;
     }
+    if ui.panel!=0 {ui.panel=0; ui.confirm=0; crate::mouse::redraw();}
     if ui.windows.focus()==Some(TERM) && (c.is_ascii_graphic() || c==' ' || c=='\u{8}') {
         crate::mouse::redraw_input();
         return false;
@@ -562,13 +586,129 @@ pub fn handle(c:char)->bool {
 pub fn poll(queue:&ArrayQueue<Motion>,refresh:u8) {
     if !video::active() {return;}
     let mut ui=UI.lock();
+    if let Some(date)=crate::calendar::rtc(){ui.date=Some(date);}
     let old=(ui.x,ui.y);
     let mut full=refresh==2;
     for _ in 0..128 {
         let Some(e)=queue.pop() else {break;};
         full|=ui.event(e);
     }
+    if ui.panel!=0 && refresh==1 {full=true;}
     if full || refresh!=0 || old!=(ui.x,ui.y) {
         ui.present(full,refresh==1,old);
+    }
+}
+
+use core::sync::atomic::{AtomicU64,Ordering};
+static RAM:AtomicU64=AtomicU64::new(0);
+pub fn set_ram(bytes:u64){RAM.store(bytes,Ordering::Relaxed);}
+
+impl Ui {
+    fn top_click(&mut self,x:i32,y:i32)->bool {
+        if y<36 {
+            let id=match x {0..=158=>1,480..=612=>2,613..=748=>3,749..=878=>4,_=>5};
+            self.panel=if id==self.panel {0}else{id};
+            self.confirm=0;
+            return true;
+        }
+        if self.panel==0 {return false;}
+        match self.panel {
+            1 if (14..292).contains(&x) && (52..52+COUNT as i32*49).contains(&y)=>{
+                self.launch(((y-52)/49) as usize);
+            }
+            2 if (440..1000).contains(&x) && (55..410).contains(&y)=>self.launch(AUDIT),
+            3 if (610..1000).contains(&x) && (55..360).contains(&y)=>{
+                let i=((y-55)/33) as usize;
+                if let Some(id)=(0..COUNT).filter(|&j| self.windows.items[j].open).nth(i) {
+                    self.launch(id);
+                }
+            }
+            4 if (600..1004).contains(&x) && (122..165).contains(&y)=>{
+                let action=if x<802 {1} else {2};
+                if !crate::shell::operator_active() {self.confirm=3;return true;}
+                if self.dirty || BROWSER.lock().dirty() {self.confirm=4;return true;}
+                if action!=self.confirm || crate::interrupts::ticks()>self.deadline {
+                    self.confirm=action;
+                    self.deadline=crate::interrupts::ticks()+90;
+                    return true;
+                }
+                // Only the emulated QEMU PC. Never send host shutdown commands.
+                use x86_64::instructions::port::Port;
+                crate::wan::disable();
+                // SAFETY: QEMU ACPI S5 or i8042 reset. Keep IRQs off during the write.
+                x86_64::instructions::interrupts::without_interrupts(||unsafe{
+                    if action==1 {Port::<u16>::new(0x604).write(0x2000);}
+                    else {Port::<u8>::new(0x64).write(0xfe);}
+                });
+            }
+            _=>{}
+        }
+        self.panel=0; self.confirm=0;
+        true
+    }
+
+    fn top_panel(&self,c:&mut Canvas) {
+        match self.panel {
+            1=>{
+                c.round(12,41,282,463,12,SURFACE);
+                for i in 0..COUNT {
+                    let y=52+i as i32*49;
+                    icon(c,i,24,y+3);
+                    c.text(84,y+15,NAME[i],INK);
+                    if self.windows.items[i].open {c.round(263,y+20,8,8,4,MINT);}
+                }
+            }
+            2=>{
+                c.round(435,42,570,374,12,SURFACE);
+                c.text(459,60,b"Notifications   /   click for Audit",MINT);
+                for i in 0..10 {
+                    if let Some((line,warn))=crate::audit::newest_line(i) {
+                        let v=97+i as i32*30;
+                        c.text(459,v,&line,INK);
+                        c.text(840,v,if warn {b"Review"}else{b"Event"},if warn{ACCENT[CALC]}else{MUTED});
+                    }
+                }
+            }
+            3=>{
+                c.round(605,43,400,320,12,SURFACE);
+                for (i,id) in (0..COUNT).filter(|&j|self.windows.items[j].open).enumerate(){
+                    let y=62+i as i32*33;
+                    c.text(630,y,NAME[id],INK);
+                    c.text(866,y,if self.windows.items[id].hidden {b"Minimized"}else{b"Open"},ACCENT[id]);
+                }
+            }
+            4=>{
+                c.round(588,42,424,148,12,SURFACE);
+                let msg:&[u8]=match self.confirm {
+                    3=>b"Sign in as operator first",
+                    4=>b"Save changes in Notes and Files",
+                    1|2 if crate::interrupts::ticks()<=self.deadline=>b"Click same button again to confirm",
+                    _=>b"Virtual machine power",
+                };
+                c.text(603,60,msg,INK);
+                c.text(603,89,b"Restart needs -AllowRestart at boot",MUTED);
+                for (x,label) in [(602,&b"Shut down"[..]),(804,b"Restart")] {
+                    c.round(x,122,194,43,8,PANEL); c.text(x+46,135,label,ACCENT[CALC]);
+                }
+            }
+            5=>{
+                c.round(626,42,382,321,12,SURFACE);
+                if let Some(d)=self.date {
+                    c.text(649,61,b"QEMU RTC",MUTED);
+                    c.number(846,61,d.month as u64,INK);
+                    c.text(878,61,b"/",MUTED);
+                    c.number(903,61,d.year as u64,INK);
+                    c.text(649,101,b"Mo   Tu   We   Th   Fr   Sa   Su",MUTED);
+                    let first=d.first_monday_index();
+                    for day in 1..=crate::calendar::days(d.year,d.month) {
+                        let idx=(day-1+first) as i32;
+                        let (x,y)=(649+(idx%7)*50,137+(idx/7)*35);
+                        if day==d.day {c.round(x-8,y-6,37,29,8,PANEL);}
+                        c.number(x,y,day as u64,if day==d.day {MINT}else{INK});
+                    }
+                } else {c.text(649,61,b"Clock unavailable",MUTED);}
+            }
+            _=>{}
+        }
     }
 }

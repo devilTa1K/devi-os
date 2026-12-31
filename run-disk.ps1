@@ -1,5 +1,5 @@
 # QEMU only. Use a dedicated regular file, never a physical drive.
-param([switch]$Network, [switch]$LargeFiles, [switch]$PrepareOnly)
+param([switch]$Network, [switch]$LargeFiles, [switch]$PrepareOnly, [switch]$AllowRestart)
 $ErrorActionPreference = "Stop"
 Push-Location $PSScriptRoot
 try {
@@ -76,6 +76,8 @@ try {
             Write-Host "Previous capture saved to $backup"
         }
     }
-    & qemu-system-x86_64 @nic -machine pc -vga std -cpu max -smp 1 -no-reboot -serial file:serial.log -drive "format=raw,if=ide,index=0,snapshot=on,file=$boot" -drive "format=raw,if=ide,index=1,file=deviltalk-notes.img" -drive "format=raw,if=ide,index=2,file=$shared" -drive "format=raw,if=ide,index=3,file=deviltalk-homes.img"
+    $reset = @("-no-reboot")
+    if ($AllowRestart) { $reset = @() }
+    & qemu-system-x86_64 @nic @reset -machine pc -vga std -cpu max -smp 1 -serial file:serial.log -drive "format=raw,if=ide,index=0,snapshot=on,file=$boot" -drive "format=raw,if=ide,index=1,file=deviltalk-notes.img" -drive "format=raw,if=ide,index=2,file=$shared" -drive "format=raw,if=ide,index=3,file=deviltalk-homes.img"
     if ($LASTEXITCODE) { throw "QEMU exited with code $LASTEXITCODE" }
 } finally { Pop-Location }

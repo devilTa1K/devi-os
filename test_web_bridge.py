@@ -70,3 +70,35 @@ class BridgeTests(unittest.TestCase):
         conn.return_value.getresponse.return_value.status = 302
         self.assertEqual(self.request("https://example.org")[0], 400)
         self.assertEqual(conn.call_count, 1)
+
+class NavigationTests(unittest.TestCase):
+    @patch("web_bridge.fetch")
+    def test_web_results(self, fetch):
+        fetch.return_value = "text/html", (
+            '<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2F">Test</a>'
+            '<a class="result__a" href="javascript:void(0)">hidden</a>'
+            '<a class="result__a" href="https://news.example/path">Other</a>')
+        result = web.read_page("!rust & os", web.DEFAULTS)
+        self.assertIn("\x1ehttps://example.org/\tTest", result)
+        self.assertNotIn("hidden", result)
+        self.assertIn("needs --allow", result)
+        self.assertIn("rust+%26+os", fetch.call_args.args[1])
+        with self.assertRaises(ValueError):
+            web.read_page("https://news.example/path", web.DEFAULTS)
+        self.assertEqual(fetch.call_count, 1)
+
+    @patch("web_bridge.fetch")
+    def test_relative_links(self, fetch):
+        fetch.return_value = "text/html", '<a href="/doc">Manual</a><a href="https://localhost/">Bad</a>'
+        text = web.read_page("https://example.com", web.DEFAULTS)
+        self.assertIn("\x1ehttps://example.com/doc\tManual", text)
+        self.assertNotIn("https://localhost", text)
+
+    @patch("web_bridge.fetch")
+    def test_long_urls_still_require_permission(self, fetch):
+        row = web.link("https://private.example/" + "x"*80, "title")
+        token = row[1:].split("\t")[0]
+        self.assertTrue(token.startswith("link "))
+        with self.assertRaises(ValueError):
+            web.read_page(token, web.DEFAULTS)
+        fetch.assert_not_called()
