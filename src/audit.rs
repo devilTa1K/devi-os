@@ -123,6 +123,8 @@ pub fn record(kind: u8, thread: u8, arg: u64) {
             (KILL,13..=17)=>Some(4),
             _=>None,
         };
+        if kind==VOLUME {log.board.observe(0,seq,tick);}
+        if kind==LINK && (2..=6).contains(&arg){log.board.observe(1,seq,tick);}
         if let Some(rule)=rule {log.board.event(rule,seq,thread,tick);}
         crate::serial::emit_line(b"DT1", seq, tick, kind, thread, arg, &prev, &hash);
     });
@@ -231,6 +233,13 @@ fn arg_name(kind: u8, arg: u64) -> &'static [u8; 8] {
         (FOCUS, 5) => b"PASS-ON ",
         (FOCUS, 6) => b"PASS-OFF",
         (IMAGE_FIRST..=IMAGE_LAST, _) => b"SHA-256 ",
+        (SESSION, 7) => b"STANDARD",
+        (SESSION, 8) => b"STRICT  ",
+        (SESSION, 10) => b"WAN LOCK",
+        (SESSION, 11) => b"UNLOCK  ",
+        (SESSION, 9) => b"READALL ",
+        (SESSION, 101..=108) => b"HOLD    ",
+        (SESSION, 201..=208) => b"RESTORE ",
         (SESSION, 0) => b"LOGOUT  ",
         (SESSION, 1) => b"OPERATOR",
         (SESSION, 2) => b"EXPIRED ",
@@ -289,6 +298,32 @@ static CHAIN: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0
 pub fn chain_sample() -> u8 { CHAIN.load(core::sync::atomic::Ordering::Relaxed) }
 
 // Return a consistent retained event and chain verdict from the same lock.
+#[derive(Clone,Copy)]
+pub struct Hit {pub seq:u64,pub tick:u64,pub tid:u8,pub line:[u8;22],pub alert:bool}
+pub struct Search {
+    pub total:usize,pub threads:usize,pub alerts:usize,pub hits:[Option<Hit>;7],
+}
+pub fn search(q:crate::filters::Query)->Search {
+    interrupts::without_interrupts(||{
+        let log=LOG.lock();
+        let mut seen=[false;256];
+        let mut result=Search{total:0,threads:0,alerts:0,hits:[None;7]};
+        for n in 0..log.count.min(CAP as u64) {
+            let e=&log.entries[((log.count-1-n)%CAP as u64) as usize];
+            if !q.accepts(e.kind,e.arg,e.thread,e.tick){continue;}
+            let alert=crate::filters::matches(1,e.kind,e.arg);
+            if alert {result.alerts+=1;}
+            if !seen[e.thread as usize] {seen[e.thread as usize]=true;result.threads+=1;}
+            if (q.skip..q.skip+7).contains(&result.total) {
+                result.hits[result.total-q.skip]=Some(Hit{seq:e.seq,tick:e.tick,
+                    tid:e.thread,line:entry_line(e),alert});
+            }
+            result.total+=1;
+        }
+        result
+    })
+}
+
 pub fn timeline(back:usize)->Option<(u64,u64,[u8;22],bool)> {
     interrupts::without_interrupts(|| {
         let log=LOG.lock();
@@ -299,8 +334,12 @@ pub fn timeline(back:usize)->Option<(u64,u64,[u8;22],bool)> {
     })
 }
 
+pub fn board<T>(action:impl FnOnce(&mut crate::detection::Board)->T)->T {
+    interrupts::without_interrupts(||action(&mut LOG.lock().board))
+}
+
 pub fn pending_review()->bool {
-    interrupts::without_interrupts(||LOG.lock().board.rows.iter().any(|r|r.id!=0 && r.state==0))
+    crate::shell::case_role().is_some_and(|role|board(|b|b.rows.iter().any(|r|r.stamp>b.seen[role-1])))
 }
 
 pub fn incidents()->([crate::detection::Incident;crate::detection::LIMIT],u64) {

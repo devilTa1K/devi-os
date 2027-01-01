@@ -333,6 +333,9 @@ pub fn command(cmd: &[u8], arg: &[u8], operator: bool) {
                 out(if busy(){b"transfer active"}else{b"idle"},WHITE);
                 return;
             }
+            b"on" if audit::board(|b|b.lockdown)=>{
+                audit::record(audit::SESSION,0,3);out(b"WAN locked by policy",RED);return;
+            }
             b"on" => {card.enabled = true; DHCP.store(false,Release);},
             b"off" => {
                 drop(card);
@@ -371,6 +374,7 @@ pub fn download(arg:&[u8],secure:bool)->Result<()>{
 fn schedule(cmd:&[u8],arg:&[u8],web:bool,download:bool)->Result<()> {
     if arg.len()>crate::reader::LIMIT || (!web && arg.len()>64) {return Err(INVALID);}
     if !crate::shell::operator_active() {return Err(b"operator only: login");}
+    if audit::board(|b|b.lockdown){return Err(b"WAN locked by policy");}
     if !CARD.lock().enabled {return Err(b"run wan on in Terminal");}
     if BUSY.swap(true,AcqRel) {return Err(b"one request at a time");}
     let cmd:&'static [u8]=match cmd {b"udp"=>b"udp",b"get"=>b"get",b"https"=>b"https",b"dhcp"=>b"dhcp",_=>b"resolve"};

@@ -41,6 +41,43 @@ pub fn inspect_shared<T>(inspect: impl FnOnce(&Store,u64) -> T) -> Option<T> {
     Some(inspect(&s,s.generation?))
 }
 
+// Operator-initiated quarantine always targets shared data, even from home.
+// Keep the store locked across the verified copy and the unlink.
+pub fn quarantine(path:&[u8])->Result<usize>{
+    if !crate::shell::operator_active(){return Err(b"Operator required");}
+    let mut s=STORES[0].lock();
+    if s.generation.is_none(){return Err(b"Shared disk offline");}
+    let id=s.tree.resolve(path)?;
+    let node=s.tree.nodes[id];
+    if node.kind!=FILE {return Err(b"Need a shared file");}
+    s.tree.removable(id)?;
+    let slot=crate::ops::store(path,&s.data[id][..node.size as usize],&node.digest,s.dynamic)?;
+    if !crate::shell::operator_active(){return Err(b"Expired, copy retained");}
+    s.change(id,Node::EMPTY,None)?;
+    s.data[id].fill(0);
+    Ok(slot)
+}
+
+pub fn recover(path:&[u8],len:usize,format:u8,fill:impl FnOnce(&mut [u8])->Result<()>)->Result<()>{
+    if !crate::shell::operator_active(){return Err(b"Operator required");}
+    let mut s=STORES[0].lock();
+    if s.generation.is_none(){return Err(b"Shared disk offline");}
+    if s.dynamic as u8!=format {return Err(b"Use original disk format");}
+    let node=s.tree.destination(path,FILE)?;
+    if len>MAX || (!s.dynamic && len>LEGACY){return Err(b"File exceeds disk limit");}
+    fill(&mut s.stage[..len])?;
+    if !crate::shell::operator_active(){return Err(b"Session expired");}
+    if let Some(id)=s.tree.child(node.parent as usize,node.name()) {
+        let current=s.tree.nodes[id];
+        if current.kind==FILE && current.size as usize==len && s.data[id][..len]==s.stage[..len] {
+            return Ok(());
+        }
+        return Err(b"Restore name in use");
+    }
+    let id=s.tree.vacant()?;
+    s.change(id,node,Some(len))
+}
+
 pub fn private() -> bool { ACTIVE.load(Ordering::Relaxed) != 0 }
 
 pub fn shared() {

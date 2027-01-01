@@ -8,9 +8,9 @@ Start with [Windows setup and the QEMU checklist](TESTING.md). For a persistent 
 
 Try the [new desktop walkthrough](TESTING.md#try-the-new-desktop). For optional dynamic storage and networking, run `.\run-disk.ps1 -LargeFiles -Network`. The first conversion preserves V1. Later V1 and V2 writes are independent.
 
-## Phase 5.2 Security Operations Center
+## Phase 5.3 Security Operations Center
 
-Sign in as operator or analyst and run `soc`. From Workspace press **O** or use the cyan icon at the left end of the dock. Review guest traffic, running processes, shared evidence and rule-based alerts. Use **Export report** before rebooting. The [SOC guide](TESTING.md#security-operations-center) covers thresholds, incident handling and offline export to Windows.
+Sign in as operator or analyst and run `soc`. From Workspace press **O** or use the cyan icon at the left end of the dock. Review guest traffic, running processes, shared evidence and rule-based alerts. Investigate bursts in Timeline, check your role's Alerts and export a report before restarting. With the labeled notes disk, cases and policies persist across boots. Operators can lock WAN access and quarantine shared files. The [SOC guide](TESTING.md#security-operations-center) covers thresholds, incident handling and offline export to Windows.
 
 ## Phase 5.1 digital forensics
 

@@ -797,7 +797,7 @@ pub fn set_ram(bytes:u64){RAM.store(bytes,Ordering::Relaxed);}
 impl Ui {
     fn top_click(&mut self,x:i32,y:i32)->bool {
         if y<36 && (310..362).contains(&x) && crate::shell::signed_in() && crate::audit::pending_review(){
-            self.launch(SOC);return true;
+            crate::soc::notifications();self.launch(SOC);return true;
         }
         if y<36 && (370..470).contains(&x){crate::media::mute();self.panel=0;return true;}
         if y<36 {
@@ -840,6 +840,7 @@ impl Ui {
                     self.deadline=crate::interrupts::ticks()+90;
                     return true;
                 }
+                let _=crate::ops::sync();
                 // Only the emulated QEMU PC. Never send host shutdown commands.
                 use x86_64::instructions::port::Port;
                 crate::wan::disable();

@@ -41,7 +41,7 @@ At the shell type `desk`. The dock opens twelve windows. Right-click anywhere fo
 
 ## Security Operations Center
 
-Boot with `.\run-disk.ps1` for persistent evidence copies and reports. Add `-Network` to attach the emulated adapter. Log in using `login` or `login analyst`, then enter `soc`. Opening the dashboard never enables networking. The operator controls `wan on`. From Workspace use **O** or the leftmost dock icon. An orange SOC badge appears in the top bar for unassigned incidents. Press **Esc** for Terminal, `soc status` for a brief summary or `soc export shift.txt` to save a named report.
+Boot with `.\run-disk.ps1` for persistent evidence copies and reports. Add `-Network` to attach the emulated adapter. Log in using `login` or `login analyst`, then enter `soc`. Opening the dashboard never enables networking. The operator controls `wan on`. From Workspace use **O** or the leftmost dock icon. An orange SOC badge appears in the top bar for unread updates. Press **Esc** for Terminal, `soc status` for a brief summary or `soc export shift.txt` to save a named report.
 
 | Tab | Controls and interpretation |
 |---|---|
@@ -49,11 +49,21 @@ Boot with `.\run-disk.ps1` for persistent evidence copies and reports. Add `-Net
 | 2 Traffic | RX and TX bytes per second sampled about every 0.66 seconds while the SOC is visible. The 36-sample graph uses the elapsed guest ticks between repaints. Totals count guest RTL8139 frames received by the driver and submitted for transmission since boot, excluding CRC. This is not a capture of host traffic. |
 | 3 Processes | Page through live user threads, program labels and decimal capability masks. Recent launch, exit, kill and reap events use guest ticks. Boot demos and disk programs have generic labels. |
 | 4 Evidence | Cycle shared files in inode order. Inspect a SHA-256 snapshot, signature hint, classic PCAP summary when applicable and 70-byte hex pages. Long paths show their suffix. Reselect the file after a shared write. Copy home creates a new file up to 8192 bytes. |
-| 5 Incidents | Select a row, assign it to your role, resolve or reopen it. New review creates a manual case. Both roles share the boot queue and may update it. The second page shows older records. |
+| 5 Incidents | Select a row, assign it to your role, resolve or reopen it. New review creates a manual case. Both roles share the queue and may update it. The second page shows older records. |
+| 6 Timeline | Cycle event categories, page through matches or click a row to focus on its thread. |
+| 7 Alerts | Inspect changed cases, open one for triage or mark all read for the signed-in role. |
+
+Use `soc find auth 0` or `soc find network all 0 180` to set a timeline filter. Syntax is `soc find GROUP [TID|all] [SKIP] [SINCE]`. Groups are all, alerts, auth, process, network and storage. Counts cover the matching entries in the current boot's 64-event audit ring. SINCE is a guest tick. Flags classify audit events and can differ from incident counts. `soc read` acknowledges updates without resolving cases.
 
 Rules flag three authentication failures, five recorded refusals or three failed network operations in 1080 guest ticks (about a minute). Each threshold is counted separately across the guest. Invalid user buffers, protection kills (codes 13 through 17) and broken audit chain transitions also trigger review. Repeated triggers within the window update an unresolved incident, grouped by thread for buffer and protection events. Hit counts include the triggering burst. Denial logging is sampled. Threshold alerts and the built-in fault demos can produce false positives. No rule blocks traffic or kills processes.
 
-The board holds 12 records and evicts resolved cases first, then the oldest. IDs are stable until eviction or reboot. The active evidence selection and chart reset on logout. The boot queue survives logout and clears on reboot. **E** or **Export report** writes a new text file to the current role's home root. Reports contain the incident list, the latest role and status, audit verification result, traffic totals, recent process events and the last inspected file's metadata and digest if selected. Reports do not contain the raw exhibit. They reflect the captured file generation even if the shared file subsequently changes.
+Operators can run `soc policy strict` for thresholds of 2, 3 and 2, or `soc policy standard` to restore defaults. After four 180-tick windows, file commits and network completions are checked independently against their preceding four-window mean. A burst triggers once per window at 8 or more events and over triple the mean (strict mode uses 5 and over double). Idle windows count. Use `soc lockdown on` to stop guest WAN requests and prevent reactivation. `soc lockdown off` permits a separate `wan on`.
+
+The board retains 12 cases, preferring a resolved case among the oldest three for eviction. Boot numbers distinguish guest tick epochs. Selection and traffic charts reset on logout. Check `soc policy` for storage status and use `soc sync` before resetting. Background saves can lose recent changes on abrupt shutdown. The labeled notes disk reserves sectors 8–13 for two alternating checksummed generations of cases, read cursors and policy. A damaged payload can roll back to the previous generation, including its policy. Verify settings after recovery. RAM-only changes disappear on restart.
+
+Close QEMU and back up all disk images together before using quarantine. As operator, use `soc hold /sample` on a shared file, then `soc vault 1` to inspect the returned slot and `soc free 1` to restore. Slots 1–8 occupy sectors 16–535 on the notes disk. Keep it paired with the same shared image and format. A verified copy precedes unlink. Restore requires the original directory and refuses differing content. An identical file after interruption allows recovery to finish. Damaged or unfinished slots may require recovery from backup. Files remain readable in raw images, snapshots and existing copies. There is no encryption, secure erase or protection against a host rewriting checksums.
+
+ **E** or **Export report** writes a new text file to the current role's home root. Reports contain the incident list, the latest role and status, audit verification result, traffic totals, recent process events and the last inspected file's metadata and digest if selected. Reports do not contain the raw exhibit. They reflect the captured file generation even if the shared file subsequently changes.
 
 ### Copy a report to Windows
 

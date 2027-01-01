@@ -43,6 +43,8 @@ mod files;
 mod changes;
 mod shield;
 mod detection;
+mod ops;
+mod filters;
 mod soc;
 mod evidence;
 mod forensics;
@@ -328,6 +330,7 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
     syscall::draw_panel();
     scheduler::init();
     serial::init();
+    ops::mount();
     audit::init();
     apps::start();
     apps::start_file_app();
@@ -361,6 +364,7 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
     executor.spawn(task::Task::new(task::keyboard::print_keypresses()));
     executor.spawn(task::Task::new(mouse::run()));
     executor.spawn(task::Task::new(wan::worker()));
+    executor.spawn(task::Task::new(ops::writer()));
     executor.run()
 }
 

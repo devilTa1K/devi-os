@@ -64,7 +64,7 @@ fn transfer(lba: u8, sector: &mut [u8; 512], write: bool) -> Option<()> {
 // partitions on the secondary slave. Reject cross-partition requests.
 pub(super) fn pio(target: u8, lba: usize, sector: &mut [u8; 512], write: bool) -> Option<()> {
     if lba >= 2048 || (write && lba == 0) { return None; }
-    if target > 3 || (target == 0 && lba > 2) { return None; }
+    if target > 3 || (target == 0 && lba > 2 && (!(8..536).contains(&lba) || !ONLINE.load(Ordering::Relaxed))) { return None; }
     let files = target != 0;
     let lba = if target == 3 { 2048 + lba } else { lba };
     let (base, alt) = if files { (0x170, 0x376) } else { (0x1f0, 0x3f6) };
