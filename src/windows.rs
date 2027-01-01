@@ -10,7 +10,8 @@ pub const SETTINGS:usize=7;
 pub const WEB:usize=8;
 pub const STORE:usize=9;
 pub const MEDIA:usize=10;
-pub const APP:usize=11;
+pub const SOC:usize=11;
+pub const APP:usize=12;
 pub const COUNT:usize=APP+4;
 pub const DOCK:i32=161;
 #[derive(Clone,Copy,Debug,PartialEq)]
@@ -28,7 +29,7 @@ pub const DEFAULT:[Rect;COUNT]=[
     Rect::new(100,98,436,356), Rect::new(425,184,474,390),
     Rect::new(192,112,640,480), Rect::new(250,140,524,382),
     Rect::new(166,95,692,520), Rect::new(155,85,714,486),
-    Rect::new(132,70,760,552),
+    Rect::new(132,70,760,552), Rect::new(42,62,940,596),
     Rect::new(140,78,744,524), Rect::new(165,104,744,524),
     Rect::new(190,126,744,524), Rect::new(215,150,744,524),
 ];
@@ -52,7 +53,7 @@ impl Windows {
         let mut items=[Window{size:DEFAULT[0],max:false,open:false,hidden:false};COUNT];
         let mut i=0;
         while i<COUNT { items[i].size=DEFAULT[i]; i+=1; }
-        Self{items,desktop:0,order:[14,13,12,11,10,9,8,7,6,5,4,3,2,1,0],drag:None}
+        Self{items,desktop:0,order:[15,14,13,12,11,10,9,8,7,6,5,4,3,2,1,0],drag:None}
     }
     pub fn toggle_desktop(&mut self) {
         if self.desktop==0 {

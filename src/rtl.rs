@@ -14,6 +14,7 @@ pub struct Card {
     pub mac: [u8; 6],
     pub enabled: bool,
     pub received: u64,
+    pub rx_bytes:u64,
     pub budget: u8,
     cursor: usize,
     frame: [u8; MTU],
@@ -26,11 +27,12 @@ pub struct Sender {
     slot: u16,
     buf: [u8; MTU],
     pub sent: u64,
+    pub tx_bytes:u64,
 }
 
 pub static CARD: spin::Mutex<Card> = spin::Mutex::new(Card {
-    mac: [0; 6], enabled: false, received: 0, budget: 0, cursor: 0, frame: [0; MTU],
-    tx: Sender { base: 0, dma: 0, slot: 0, buf: [0; MTU], sent: 0 },
+    mac: [0; 6], enabled: false, received: 0, rx_bytes:0, budget: 0, cursor: 0, frame: [0; MTU],
+    tx: Sender { base: 0, dma: 0, slot: 0, buf: [0; MTU], sent: 0, tx_bytes:0 },
 });
 
 pub fn prepare(offset: VirtAddr, frames: &mut BootInfoFrameAllocator) -> Option<()> {
@@ -103,6 +105,7 @@ impl Card {
             if ok {
                 for i in 0..size-4 { self.frame[i] = byte(4+i); }
                 self.received += 1;
+                self.rx_bytes=self.rx_bytes.saturating_add((size-4) as u64);
             }
             self.cursor = ((start + 4 + size + 3) & !3) % RING;
             fence(Ordering::Release);
@@ -139,6 +142,7 @@ impl TxToken for &mut Sender {
         }
         self.slot = (self.slot+1)%4;
         self.sent += 1;
+        self.tx_bytes=self.tx_bytes.saturating_add(n as u64);
         result
     }
 }

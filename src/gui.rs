@@ -9,8 +9,8 @@ const MUTED:Color=0xa4b6cc;
 const SURFACE:Color=0x121e30;
 const PANEL:Color=0x203047;
 const MINT:Color=0x62eed3;
-const ACCENT:[Color;COUNT]=[MINT,0x89bbff,0xffcd75,0xff907d,0xb4a1ff,0x67dfaf,0xf7bb67,0x90dfed,0x9ed49b,0xffb78c,0xff99bd,0x78dfff,0xf3a6d4,0xa1e5a4,0xffcb70];
-const NAME:[&[u8];COUNT]=[b"Workspace",b"Terminal",b"Notes",b"Calculator",b"System",b"Audit",b"Files",b"Settings",b"Web",b"Devil Store",b"Media",b"",b"",b"",b""];
+const ACCENT:[Color;COUNT]=[MINT,0x89bbff,0xffcd75,0xff907d,0xb4a1ff,0x67dfaf,0xf7bb67,0x90dfed,0x9ed49b,0xffb78c,0xff99bd,0x61dbed,0x78dfff,0xf3a6d4,0xa1e5a4,0xffcb70];
+const NAME:[&[u8];COUNT]=[b"Workspace",b"Terminal",b"Notes",b"Calculator",b"System",b"Audit",b"Files",b"Settings",b"Web",b"Devil Store",b"Media",b"SOC",b"",b"",b"",b""];
 
 fn title(c:&mut Canvas,x:i32,y:i32,id:usize,col:Color){
     if id>=APP {c.text(x,y,crate::appwin::name(id).title(),col);}
@@ -83,6 +83,12 @@ fn icon(c:&mut Canvas,id:usize,x:i32,y:i32) {
         SYSTEM => for (i,h) in [9,18,13,24].iter().enumerate() {
             c.round(x+9+i as i32*7,y+33-*h,4,*h,2,dark);
         },
+        SOC => {
+            c.round(x+6,y+7,30,28,14,dark);
+            c.round(x+9,y+10,24,22,11,col);
+            c.round(x+16,y+16,10,10,5,dark);
+            c.line(x+21,y+21,x+33,y+9,dark);
+        }
         MEDIA => for i in 0..16 {c.fill(x+15+i,y+11+i*2/3,1,21-2*(i*2/3),dark);},
         STORE => {
             c.round(x+8,y+14,26,21,5,dark);
@@ -215,6 +221,7 @@ impl Ui {
         match self.windows.focus() {
             Some(TERM)=>return false,
             Some(id) if id>=APP=>crate::appwin::send(id,1|((c as u64)<<8)),
+            Some(SOC)=>crate::soc::key(c),
             Some(MEDIA)=>crate::media::key(c),
             Some(STORE)=>self.store.key(c),
             Some(WEB)=>crate::web::key(c),
@@ -239,7 +246,7 @@ impl Ui {
             _=>match c.to_ascii_lowercase() {
                 '1'|'h'=>self.launch(HOME), '2'|'s'=>self.launch(SYSTEM),
                 '3'|'a'=>self.launch(AUDIT), 'c'=>self.launch(CALC),
-                'm'=>self.launch(MEDIA),'d'=>self.launch(STORE),'w'=>self.launch(WEB),'f'=>self.launch(FILES),'p'=>self.launch(SETTINGS),
+                'o'=>self.launch(SOC), 'm'=>self.launch(MEDIA),'d'=>self.launch(STORE),'w'=>self.launch(WEB),'f'=>self.launch(FILES),'p'=>self.launch(SETTINGS),
                 't'=>self.launch(TERM), 'n'=>self.launch(NOTES), _=>{}
             }
         }
@@ -261,8 +268,8 @@ impl Ui {
         let (x,y)=(self.x,self.y);
         if self.top_click(x,y){return;}
         if (696..756).contains(&y) && (DOCK-78..DOCK).contains(&x){self.windows.toggle_desktop();return;}
-        if (696..756).contains(&y) && (DOCK..DOCK+78*APP as i32).contains(&x) {
-            let id=((x-DOCK)/78) as usize;
+        if (696..756).contains(&y) && ((5..83).contains(&x) || (DOCK..DOCK+78*SOC as i32).contains(&x)) {
+            let id=if x<83 {SOC}else{((x-DOCK)/78) as usize};
             if self.windows.focus()==Some(id) {self.windows.items[id].hidden=true;}
             else {self.launch(id);}
             return;
@@ -295,6 +302,7 @@ impl Ui {
                 if Rect::new(308,46,146,30).has(u,v) {self.shield=!self.shield;}
                 else if self.shield {crate::shield::press(u,v);}
             }
+            SOC=>crate::soc::press(u,v),
             MEDIA=>if crate::media::press(u,v){self.launch(FILES);},
             STORE=>if self.store.press(u,v) {self.launch(TERM);},
             WEB=>crate::web::press(u,v),
@@ -436,9 +444,10 @@ impl Ui {
                     let label=NAME[i+1];
                     c.text(u+82-label.len() as i32*5,v+77,label,INK);
                 }
-                c.text(x+23,y+349,b"D Store   F Files   P Settings   W Web   M Media",MUTED);
+                c.text(x+23,y+349,b"D Store  F Files  P Settings  W Web  M Media  O SOC",MUTED);
             }
             i if i>=APP=>crate::appwin::draw(c,i,x+12,y+44),
+            SOC=>crate::soc::draw(c,x,y),
             MEDIA=>crate::media::draw(c,x,y),
             STORE=>self.store.draw(c,x,y),
             WEB=>crate::web::draw(c,x,y),
@@ -564,6 +573,10 @@ impl Ui {
             c.fill(160,9,1,18,0x465974);
             title(c,180,9,id,ACCENT[id]);
         }
+        if crate::shell::signed_in() && crate::audit::pending_review() {
+            c.round(310,6,52,24,7,0xff907d);
+            c.text(321,9,b"SOC",0x080f1c);
+        }
         crate::media::indicator(c);
         c.text(494,9,b"Alerts",MUTED);
         if self.panel!=2 && crate::notices::unread(){c.round(562,12,9,9,4,0xffcd75);}
@@ -588,13 +601,13 @@ impl Ui {
         for &id in &self.windows.order {
             if self.windows.items[id].visible() {self.window(c,id);}
         }
-        c.round(DOCK-86,691,952,71,20,0x32435a);
-        c.round(DOCK-85,692,950,69,19,0x111c2d);
+        c.round(0,691,1024,71,20,0x32435a);
+        c.round(1,692,1022,69,19,0x111c2d);
         c.round(101,702,42,42,11,0x849ab8);
         c.round(108,711,28,19,3,0x112139);
         c.fill(114,733,16,2,0x112139);
         for id in 0..APP {
-            let x=DOCK+id as i32*78;
+            let x=if id==SOC {5} else {DOCK+id as i32*78};
             if self.windows.focus()==Some(id) { c.round(x+7,697,64,56,13,0x31435d); }
             icon(c,id,x+18,702);
             if self.windows.items[id].open {
@@ -604,7 +617,7 @@ impl Ui {
         if let Some(i)=dock_hover(self.x,self.y){
             let label:&[u8]=if i==0{b"Show / restore"}else{NAME[i-1]};
             let w=label.len() as i32*10+24;
-            let x=(122+i as i32*78-w/2).min(1016-w);
+            let x=if i==SOC+1 {16} else {(122+i as i32*78-w/2).min(1016-w)};
             c.round(x,650,w,34,8,PANEL);
             c.text(x+12,658,label,INK);
         }
@@ -622,7 +635,7 @@ impl Ui {
         // Timed changes in a background window require normal z-order
         // composition. Frontmost clients may redraw in place.
         if tick || play {
-            for id in [SYSTEM,AUDIT,WEB,FILES,STORE,MEDIA] {
+            for id in [SYSTEM,AUDIT,WEB,FILES,STORE,MEDIA,SOC] {
                 let due=if id==MEDIA {play} else {tick};
                 if due && self.windows.items[id].visible() {
                     if focus==Some(id) {client=true;} else {full=true;}
@@ -693,6 +706,13 @@ impl Ui {
     }
 }
 
+pub fn open_soc() {
+    if !video::start(){crate::shell::out(b"graphics unavailable",crate::RED);return;}
+    let mut ui=UI.lock();
+    ui.launch(SOC);
+    ui.present(true,0,(0,0));
+}
+
 pub fn open_store() {
     if !video::start(){crate::shell::out(b"graphics unavailable",crate::RED);return;}
     let mut ui=UI.lock();
@@ -738,14 +758,15 @@ pub fn handle(c:char)->bool {
     }
     let before=ui.windows.focus();
     let consumed=ui.key(c);
-    if before==ui.windows.focus() && matches!(before,Some(NOTES|CALC|FILES|WEB|MEDIA)) {
+    if before==ui.windows.focus() && matches!(before,Some(NOTES|CALC|FILES|WEB|MEDIA|SOC)) {
         crate::mouse::request(crate::mouse::CLIENT);
     } else {crate::mouse::redraw();}
     consumed
 }
 
 fn dock_hover(x:i32,y:i32)->Option<usize>{
-    if (696..756).contains(&y) && (DOCK-78..DOCK+78*APP as i32).contains(&x){
+    if (696..756).contains(&y) && (5..83).contains(&x){return Some(SOC+1);}
+    if (696..756).contains(&y) && (DOCK-78..DOCK+78*SOC as i32).contains(&x){
         Some(((x-DOCK+78)/78) as usize)
     }else{None}
 }
@@ -775,6 +796,9 @@ pub fn set_ram(bytes:u64){RAM.store(bytes,Ordering::Relaxed);}
 
 impl Ui {
     fn top_click(&mut self,x:i32,y:i32)->bool {
+        if y<36 && (310..362).contains(&x) && crate::shell::signed_in() && crate::audit::pending_review(){
+            self.launch(SOC);return true;
+        }
         if y<36 && (370..470).contains(&x){crate::media::mute();self.panel=0;return true;}
         if y<36 {
             let id=match x {0..=158=>1,480..=612=>2,613..=748=>3,749..=878=>4,_=>5};
@@ -834,7 +858,7 @@ impl Ui {
     fn top_panel(&self,c:&mut Canvas) {
         match self.panel {
             1=>{
-                c.round(12,41,282,563,12,SURFACE);
+                c.round(12,41,282,612,12,SURFACE);
                 let apps=crate::dpm::shortcuts();
                 if apps[0]!=crate::dpm::Name::EMPTY {
                     let count=apps.iter().take_while(|n|**n!=crate::dpm::Name::EMPTY).count();

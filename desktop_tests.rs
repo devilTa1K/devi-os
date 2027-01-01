@@ -40,6 +40,7 @@ mod wan {
 #[path="src/tree.rs"] mod tree;
 #[path="src/changes.rs"] mod changes;
 #[path="src/evidence.rs"] mod evidence;
+#[path="src/detection.rs"] mod detection;
 #[path="src/font.rs"] mod font;
 #[path="user/hello/src/math.rs"] mod math;
 #[path="src/canvas.rs"] mod pixels;

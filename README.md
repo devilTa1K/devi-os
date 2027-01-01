@@ -8,6 +8,10 @@ Start with [Windows setup and the QEMU checklist](TESTING.md). For a persistent 
 
 Try the [new desktop walkthrough](TESTING.md#try-the-new-desktop). For optional dynamic storage and networking, run `.\run-disk.ps1 -LargeFiles -Network`. The first conversion preserves V1. Later V1 and V2 writes are independent.
 
+## Phase 5.2 Security Operations Center
+
+Sign in as operator or analyst and run `soc`. From Workspace press **O** or use the cyan icon at the left end of the dock. Review guest traffic, running processes, shared evidence and rule-based alerts. Use **Export report** before rebooting. The [SOC guide](TESTING.md#security-operations-center) covers thresholds, incident handling and offline export to Windows.
+
 ## Phase 5.1 digital forensics
 
 After login, try `case help` in Terminal. Inspect shared bytes, identify signatures, summarize saved Ethernet captures and review retained events. In a disk session, save evidence copies, reports and Shield snapshots to your own home. See [the case walkthrough](TESTING.md#digital-forensics).
@@ -34,7 +38,7 @@ These unedited QEMU screenshots come from the automated graphical tests.
 
 The QEMU Standard VGA desktop runs at 1024 × 768 with a PS/2 mouse. Right-click for the workspace menu, click the dock to switch windows, drag a title bar to move a window, and pull its lower-right grip to resize it. Press Esc to focus Terminal. See the [desktop walkthrough](TESTING.md#graphical-desktop) for keyboard shortcuts and the QEMU screen test.
 
-The ten built-in windows are Workspace, Terminal, Notes, Calculator, System, Audit, Files, Settings, Web and Devil Store. Files edits shared text. Settings controls wallpapers, light mode and the pointer. Web supports three tabs, session bookmarks, history, [native HTTPS, downloads](TESTING.md#native-https-and-downloads) and [optional host-assisted search](TESTING.md#search-and-https-text-previews). Direct guest HTTP is unencrypted. System shows CPU and RAM estimates and live processes. [Desktop controls](TESTING.md#desktop-controls) include Start, Running, Alerts, calendar and QEMU power actions. These are kernel UI components. Terminal still launches the isolated ring-3 programs with `run <name>`. The graphics driver exposes no user-mode framebuffer. The bitmap font is derived from DejaVu Sans Mono and carries its [own license](FONT-LICENSE.txt).
+The twelve built-in windows are Workspace, Terminal, Notes, Calculator, System, Audit, Files, Settings, Web, Devil Store, Media and SOC. Files edits shared text. Settings controls wallpapers, light mode and the pointer. Web supports three tabs, session bookmarks, history, [native HTTPS, downloads](TESTING.md#native-https-and-downloads) and [optional host-assisted search](TESTING.md#search-and-https-text-previews). Direct guest HTTP is unencrypted. System shows CPU and RAM estimates and live processes. [Desktop controls](TESTING.md#desktop-controls) include Start, Running, Alerts, calendar and QEMU power actions. These are kernel UI components. Terminal still launches the isolated ring-3 programs with `run <name>`. The graphics driver exposes no user-mode framebuffer. The bitmap font is derived from DejaVu Sans Mono and carries its [own license](FONT-LICENSE.txt).
 
 ## What works today
 

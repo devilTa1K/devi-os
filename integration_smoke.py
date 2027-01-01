@@ -145,6 +145,17 @@ def filesystem(folder):
     full_file(folder, disk)
 
 
+def _home_files(path):
+    from upgrade_files import parse, SIZE
+    volume = path.read_bytes()[:SIZE]
+    try:
+        _, table, data = max((entry for i in (0,1) if (entry := parse(volume,i))),key=lambda item:item[0])
+    except ValueError:
+        return {}  # A guest commit may be between the table and header writes.
+    return {bytes(table[i*64+8:i*64+8+table[i*64+3]]).decode("ascii"): payload
+            for i,payload in data.items() if table[i*64+1]==0}
+
+
 def network(folder):
     import os
     import socketserver
@@ -203,6 +214,7 @@ def network(folder):
             homes.write_bytes(b"DT-ADMIN-V1-QEMU".ljust(1 << 20, b"\0") +
                               b"DT-STAFF-V1-QEMU".ljust(1 << 20, b"\0"))
             with boot(folder, "qemu-system-x86_64", 5, files=True, network=True) as p:
+                check(p, "soc status", "Login required for SOC")
                 check(p, "case info /other", "Login required for case")
                 check(p, "shield mark", "Login required for Shield")
                 check(p, "home", "login required for home")
@@ -218,6 +230,7 @@ def network(folder):
                 check(p, "shield verify", "Verified entries")
                 check(p, "tamper", "log entry forged")
                 check(p, "shield verify", "Broken chain at")
+                check(p, "soc status", "Audit chain broken")
                 check(p, "repair", "forged edit undone")
                 check(p, "shield verify", "Verified entries")
                 check(p, "shield alerts", "Invalid pointers")
@@ -322,10 +335,17 @@ def network(folder):
                 check(p, "home", "analyst home")
                 check(p, "cat test", "path not found")
                 check(p, "put test staff", "saved to disk")
+                check(p, "soc status", "Active incidents")
+                check(p, "soc export duty.txt", "SOC report saved to home")
+                check(p, "soc export duty.txt", "Home name already exists")
             image = homes.read_bytes()
             assert image[35*512:35*512+7] == b"private"
             start = (1 << 20) + 35*512
             assert image[start:start+5] == b"staff"
+            from export_soc import reports, export
+            assert b"Role Analyst" in reports(image, "analyst")["duty.txt"]
+            assert "duty.txt" not in reports(image, "operator")
+            print("PASS: SOC analyst report and role separation")
             print("PASS: persistent separate operator and analyst homes")
             from graphics_smoke import Desktop, pixel, save_png
             with boot(folder, "qemu-system-x86_64", 8, files=True, network=True, allow_restart=True) as p:
@@ -341,9 +361,42 @@ def network(folder):
                 check(p, "shield reset", "Baseline cleared")
                 print("PASS: saved baseline and evidence survive reboot")
                 check(p, "wan on", "RTL8139 on")
+                check(p, f"udp 10.0.2.2 {udp.server_address[1]} hello", "guest-to-host-ok")
                 enter(p, "desk")
                 screen = Desktop(p, folder)
                 screen.at(254, 186, 0x62EED3)
+                keypress(p, "o")
+                screen.at(64, 82, 0x61DBED)
+                import time
+                def soc_tab(index, name):
+                    if index:
+                        screen.click(148 + index*180, 134)
+                    screen.at(78 + index*180, 122, 0x62EED3)
+                    screen.move(932, 90)
+                    time.sleep(.3)
+                    save_png(screen.grab(), "soc-" + name)
+                soc_tab(0, "overview")
+                soc_tab(1, "traffic")
+                soc_tab(2, "processes")
+                soc_tab(3, "evidence")
+                screen.at(82, 266, 0x080F1C)
+                screen.click(853, 566)
+                screen.wait("exact SOC exhibit copy", lambda f: any(
+                    value == b"after" for key,value in _home_files(homes).items() if key.startswith("copy-")))
+                soc_tab(4, "incidents")
+                screen.click(141, 565)
+                screen.at(68, 236, 0x62EED3)
+                screen.click(320, 565)
+                time.sleep(.4)
+                screen.click(320, 565)
+                screen.move(920, 540)
+                time.sleep(.4)
+                save_png(screen.grab(), "soc-triage")
+                screen.click(863, 625)
+                screen.wait("saved SOC investigation", lambda f: b"Manual review | Resolved by Operator" in homes.read_bytes()[:1<<20])
+                screen.click(960, 82)
+                screen.at(254, 186, 0x62EED3)
+                print("PASS: SOC tabs, evidence copy, incident creation, assignment, resolution and report")
                 keypress(p, "a")
                 screen.at(447, 204, 0x67DFAF)
                 screen.click(800, 245)
@@ -466,6 +519,18 @@ def network(folder):
                 screen.button(True)
                 assert p.wait(timeout=12) == 0
                 print("PASS: operator restart, fresh login and ACPI shutdown")
+            image = homes.read_bytes()
+            found = reports(image, "operator")
+            name = next(key for key in found if key.startswith("soc-"))
+            destination = folder / "investigation.txt"
+            digest = export(image, "operator", name, destination)
+            record = destination.read_bytes()
+            assert digest == hashlib.sha256(record).hexdigest()
+            assert b"Manual review | Resolved by Operator" in record
+            assert b"Last inspected shared path /other" in record
+            assert hashlib.sha256(b"after").hexdigest().encode() in record
+            assert b"RX 0 bytes" not in record and b"TX 0 bytes" not in record
+            print("PASS: SOC offline export matches selected digest, network counters and resolved incident")
         finally:
             secure.shutdown()
             secure.server_close()

@@ -42,6 +42,8 @@ mod tree;
 mod files;
 mod changes;
 mod shield;
+mod detection;
+mod soc;
 mod evidence;
 mod forensics;
 mod rtl;

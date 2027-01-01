@@ -28,7 +28,7 @@ git pull --ff-only origin deviltalk/m1-process-audit
 
 These switches are optional. Add `-AllowRestart` for in-place guest restarts. Without it, QEMU exits on a reset, including when you select Restart. Omitting `-Network` leaves the virtual adapter disconnected. Omitting `-LargeFiles` opens the original V1 shared disk. To prepare the disk files without compiling or booting, add `-PrepareOnly`.
 
-At the shell type `desk`. The dock opens ten windows. Right-click anywhere for Workspace. Press Esc to focus Terminal. The scheduler uses roughly 3.4 ms turns and gives a waiting input event the next turn without resetting the normal rotation. Ordinary terminal typing redraws the input row. From Workspace use F for Files, P for Settings and W for Web.
+At the shell type `desk`. The dock opens twelve windows. Right-click anywhere for Workspace. Press Esc to focus Terminal. The scheduler uses roughly 3.4 ms turns and gives a waiting input event the next turn without resetting the normal rotation. Ordinary terminal typing redraws the input row. From Workspace use F for Files, P for Settings and W for Web.
 
 | What to try | Expected result |
 |---|---|
@@ -38,6 +38,33 @@ At the shell type `desk`. The dock opens ten windows. Right-click anywhere for W
 | Settings | Use keys 1 through 5 for low-detail mode, pointer speed, pointer color, light theme and wallpaper selection. Press G, enter six RGB hex digits and press Enter to generate a custom gradient wallpaper. Space cancels. Changes last for this boot. Try the plain background first on slower laptops. |
 | System → Processes | See live IDs, applications and capability masks. Click Next or First to page. Use `kill ID` in Terminal only for a process you intend to stop. |
 | Web | Sign in as operator, enable `wan on` and use the HTTP test below. The reader displays bounded text and runs no scripts. |
+
+## Security Operations Center
+
+Boot with `.\run-disk.ps1` for persistent evidence copies and reports. Add `-Network` to attach the emulated adapter. Log in using `login` or `login analyst`, then enter `soc`. Opening the dashboard never enables networking. The operator controls `wan on`. From Workspace use **O** or the leftmost dock icon. An orange SOC badge appears in the top bar for unassigned incidents. Press **Esc** for Terminal, `soc status` for a brief summary or `soc export shift.txt` to save a named report.
+
+| Tab | Controls and interpretation |
+|---|---|
+| 1 Overview | Review sampled audit-chain verification, retained event counts, open and assigned cases. Triage jumps to the incident queue. |
+| 2 Traffic | RX and TX bytes per second sampled about every 0.66 seconds while the SOC is visible. The 36-sample graph uses the elapsed guest ticks between repaints. Totals count guest RTL8139 frames received by the driver and submitted for transmission since boot, excluding CRC. This is not a capture of host traffic. |
+| 3 Processes | Page through live user threads, program labels and decimal capability masks. Recent launch, exit, kill and reap events use guest ticks. Boot demos and disk programs have generic labels. |
+| 4 Evidence | Cycle shared files in inode order. Inspect a SHA-256 snapshot, signature hint, classic PCAP summary when applicable and 70-byte hex pages. Long paths show their suffix. Reselect the file after a shared write. Copy home creates a new file up to 8192 bytes. |
+| 5 Incidents | Select a row, assign it to your role, resolve or reopen it. New review creates a manual case. Both roles share the boot queue and may update it. The second page shows older records. |
+
+Rules flag three authentication failures, five recorded refusals or three failed network operations in 1080 guest ticks (about a minute). Each threshold is counted separately across the guest. Invalid user buffers, protection kills (codes 13 through 17) and broken audit chain transitions also trigger review. Repeated triggers within the window update an unresolved incident, grouped by thread for buffer and protection events. Hit counts include the triggering burst. Denial logging is sampled. Threshold alerts and the built-in fault demos can produce false positives. No rule blocks traffic or kills processes.
+
+The board holds 12 records and evicts resolved cases first, then the oldest. IDs are stable until eviction or reboot. The active evidence selection and chart reset on logout. The boot queue survives logout and clears on reboot. **E** or **Export report** writes a new text file to the current role's home root. Reports contain the incident list, the latest role and status, audit verification result, traffic totals, recent process events and the last inspected file's metadata and digest if selected. Reports do not contain the raw exhibit. They reflect the captured file generation even if the shared file subsequently changes.
+
+### Copy a report to Windows
+
+Close QEMU first. From the repository root, list the operator reports, then copy a named report to a new file. Replace `shift.txt` with the actual name and use `analyst` for the other role.
+
+```powershell
+python .\export_soc.py operator
+python .\export_soc.py operator shift.txt .\investigation.txt
+```
+
+The tool validates the selected home image banks, writes only to a new destination and prints the exported SHA-256. Home disks are unencrypted. Host access bypasses guest login and the role argument simply selects a partition. Checksums detect corruption but cannot authenticate a report or prevent deliberate alteration.
 
 ## Digital forensics
 

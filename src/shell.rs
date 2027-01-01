@@ -223,6 +223,7 @@ fn run(line: &[u8]) {
             let h=HISTORY.lock();
             for entry in h.recent().take(4) { out(entry,WHITE); }
         }
+        b"soc" => crate::soc::command(arg,signed_in),
         b"case" => crate::forensics::command(arg,signed_in),
         b"shield" => crate::shield::command(arg,signed_in),
         b"help" => help(),
@@ -301,7 +302,7 @@ fn run(line: &[u8]) {
 
 fn help() {
     out(b"apps run <name> disk help2", WHITE);
-    out(b"desk shield case grant help", WHITE);
+    out(b"desk soc shield case grant", WHITE);
     out(b"ps [tid] kill <tid> export", WHITE);
     out(b"ls cat log caps mem threads", WHITE);
 }
@@ -455,6 +456,7 @@ fn overflow() {
 
 
 fn end_session(reason: u64) {
+    crate::soc::clear();
     crate::shield::clear();
     crate::appwin::logout();
     crate::services::reset_channel();

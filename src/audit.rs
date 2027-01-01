@@ -70,6 +70,7 @@ const EMPTY: Entry = Entry {
 };
 
 struct Log {
+    board: crate::detection::Board,
     entries: [Entry; CAP],
     /// Total entries ever appended.
     count: u64,
@@ -80,6 +81,7 @@ struct Log {
 }
 
 static LOG: Mutex<Log> = Mutex::new(Log {
+    board: crate::detection::Board::new(),
     entries: [EMPTY; CAP],
     count: 0,
     head: [0; 32],
@@ -113,6 +115,15 @@ pub fn record(kind: u8, thread: u8, arg: u64) {
         log.entries[(seq % CAP as u64) as usize] = Entry { seq, tick, kind, thread, arg, prev, hash };
         log.head = hash;
         log.count = seq + 1;
+        let rule=match (kind,arg) {
+            (AUTH_FAIL,_)=>Some(0),
+            (DENY,_)|(SESSION,3)=>Some(1),
+            (LINK,5)=>Some(2),
+            (BADPTR,_)=>Some(3),
+            (KILL,13..=17)=>Some(4),
+            _=>None,
+        };
+        if let Some(rule)=rule {log.board.event(rule,seq,thread,tick);}
         crate::serial::emit_line(b"DT1", seq, tick, kind, thread, arg, &prev, &hash);
     });
 }
@@ -288,8 +299,56 @@ pub fn timeline(back:usize)->Option<(u64,u64,[u8;22],bool)> {
     })
 }
 
+pub fn pending_review()->bool {
+    interrupts::without_interrupts(||LOG.lock().board.rows.iter().any(|r|r.id!=0 && r.state==0))
+}
+
+pub fn incidents()->([crate::detection::Incident;crate::detection::LIMIT],u64) {
+    interrupts::without_interrupts(||{
+        let log=LOG.lock();
+        (log.board.rows,log.board.dropped)
+    })
+}
+
+pub fn incident_action(id:u64,state:usize)->Option<u64> {
+    interrupts::without_interrupts(||{
+        let role=crate::shell::case_role()?;
+        let mut log=LOG.lock();
+        let tick=crate::interrupts::ticks();
+        if id==0 && state==0 {
+            let seq=log.count.saturating_sub(1);
+            let created=log.board.event(6,seq,0,tick);
+            log.board.rows[0].owner=role;
+            return Some(created);
+        }
+        log.board.transition(id,state,role,tick).then_some(id)
+    })
+}
+
+pub fn activity()->[Option<(u64,[u8;22])>;6] {
+    interrupts::without_interrupts(||{
+        let log=LOG.lock();
+        let mut items=[None;6];
+        let mut n=0;
+        for i in 0..log.count.min(CAP as u64) {
+            let e=&log.entries[((log.count-1-i)%CAP as u64) as usize];
+            if matches!(e.kind,START|EXIT|KILL|REAP) {
+                items[n]=Some((e.tick,entry_line(e)));
+                n+=1;
+                if n==items.len(){break;}
+            }
+        }
+        items
+    })
+}
+
 pub fn verify_now() -> (bool,u64) {
-    interrupts::without_interrupts(|| verify_locked(&LOG.lock()))
+    interrupts::without_interrupts(|| {
+        let mut log=LOG.lock();
+        let verdict=verify_locked(&log);
+        log.board.chain(verdict.0,verdict.1,crate::interrupts::ticks());
+        verdict
+    })
 }
 
 pub struct Review {
@@ -326,8 +385,9 @@ pub fn review() -> Review {
 
 pub fn draw_panel() {
     interrupts::without_interrupts(|| {
-        let log = LOG.lock();
+        let mut log = LOG.lock();
         let (ok, bad) = verify_locked(&log);
+        log.board.chain(ok,bad,crate::interrupts::ticks());
         CHAIN.store(if ok {1} else {2},core::sync::atomic::Ordering::Relaxed);
 
         put_str(14, 2, b"-- AUDIT LOG --", CYAN);
