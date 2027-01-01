@@ -8,6 +8,10 @@ Start with [Windows setup and the QEMU checklist](TESTING.md). For a persistent 
 
 Try the [new desktop walkthrough](TESTING.md#try-the-new-desktop). For optional dynamic storage and networking, run `.\run-disk.ps1 -LargeFiles -Network`. The first conversion preserves V1. Later V1 and V2 writes are independent.
 
+## Phase 5.1 digital forensics
+
+After login, try `case help` in Terminal. Inspect shared bytes, identify signatures, summarize saved Ethernet captures and review retained events. In a disk session, save evidence copies, reports and Shield snapshots to your own home. See [the case walkthrough](TESTING.md#digital-forensics).
+
 ## Shield security toolkit
 
 Run `login` or `login analyst`. In `desk`, press **A** from Workspace and select **Shield** in Audit. Mark a shared-file baseline, check for changes and view recent security events and network activity. In Terminal, try `shield help`. See [the Shield walkthrough](TESTING.md#shield-security-toolkit) for scope and limits.

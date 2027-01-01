@@ -223,6 +223,7 @@ fn run(line: &[u8]) {
             let h=HISTORY.lock();
             for entry in h.recent().take(4) { out(entry,WHITE); }
         }
+        b"case" => crate::forensics::command(arg,signed_in),
         b"shield" => crate::shield::command(arg,signed_in),
         b"help" => help(),
         b"wan" | b"https" | b"get" | b"udp" | b"resolve" | b"dhcp" | b"reply" => crate::wan::command(cmd, arg, operator),
@@ -300,7 +301,7 @@ fn run(line: &[u8]) {
 
 fn help() {
     out(b"apps run <name> disk help2", WHITE);
-    out(b"desk shield grant|revoke", WHITE);
+    out(b"desk shield case grant help", WHITE);
     out(b"ps [tid] kill <tid> export", WHITE);
     out(b"ls cat log caps mem threads", WHITE);
 }
@@ -472,6 +473,11 @@ fn end_session(reason: u64) {
 pub fn channel_active() -> bool {
     let until = SESSION_UNTIL.load(Ordering::Relaxed);
     until==0 || crate::interrupts::ticks()<until
+}
+
+pub fn case_role() -> Option<usize> {
+    if !signed_in() {return None;}
+    Some(if ANALYST.load(Ordering::Relaxed) {2} else {1})
 }
 
 pub fn signed_in() -> bool {

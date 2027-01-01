@@ -1,4 +1,4 @@
-//! Read-only, session-local defensive tools. No network requests or disk writes.
+//! Session-local checks with explicit save/load to a private role home.
 use crate::{audit, changes, files, shell::{self, label_num, out}, tree::{Tree,Node,N,FILE},
             CYAN, GRAY, RED, WHITE};
 use sha2::{Digest,Sha256};
@@ -86,13 +86,50 @@ fn network()->(&'static [u8],u64,u64) {
     (label,card.tx.sent,card.received)
 }
 
+// A fixed-length metadata snapshot, with no file payloads or absolute
+// physical addresses. The checksum detects accidents, not malicious edits.
+const END:usize=8+64*N;
+fn persist(save:bool,name:&[u8])->crate::tree::Result<()> {
+    let mut s=BASE.lock();
+    if save {
+        if !s.marked {return Err(b"No baseline");}
+        return files::case_create(name,|buf|{
+            buf[..8].copy_from_slice(b"DTSNAP01");
+            for (node,row) in s.tree.nodes.iter().zip(buf[8..END].chunks_exact_mut(64)) {
+                node.encode(row);
+            }
+            let digest=Sha256::digest(&buf[..END]);
+            buf[END..END+32].copy_from_slice(&digest);
+            Ok(END+32)
+        });
+    }
+    if s.marked {return Err(b"Reset before replacing");}
+    let result=files::case_read(name,|buf|{
+        if buf.len()!=END+32 || &buf[..8]!=b"DTSNAP01" ||
+                Sha256::digest(&buf[..END])[..]!=buf[END..] {
+            return Err(b"Invalid saved baseline");
+        }
+        for (node,row) in s.tree.nodes.iter_mut().zip(buf[8..END].chunks_exact_mut(64)) {
+            *node=Node::decode(row).ok_or(&b"Invalid saved node"[..])?;
+        }
+        if !s.tree.valid(){return Err(b"Invalid saved tree");}
+        Ok(())
+    });
+    if result.is_err() {s.tree.nodes.fill(Node::EMPTY);return result;}
+    s.marked=true;
+    s.checked=None;
+    s.count=[0;3];
+    s.message=b"Loaded - check files";
+    Ok(())
+}
+
 pub fn command(arg:&[u8],signed_in:bool) {
     let arg=arg.trim_ascii();
     if arg==b"help" {
         out(b"shield mark | check | reset",WHITE);
         out(b"shield diff N [page]",WHITE);
-        out(b"shield alerts | recent",WHITE);
-        out(b"shield net | verify",WHITE);
+        out(b"shield save|load NAME",WHITE);
+        out(b"alerts recent net verify",WHITE);
         return;
     }
     if !signed_in {
@@ -101,6 +138,13 @@ pub fn command(arg:&[u8],signed_in:bool) {
         return;
     }
     match arg {
+        _ if arg.starts_with(b"save ") || arg.starts_with(b"load ")=>{
+            let save=arg.starts_with(b"save ");
+            match persist(save,arg[5..].trim_ascii()) {
+                Ok(())=>out(if save {b"Baseline saved to home"} else {b"Baseline loaded"},CYAN),
+                Err(msg)=>out(msg,RED),
+            }
+        }
         b"mark"|b"check"=>{
             let (message,ok)=scan(arg==b"mark",None);
             out(message,if ok {CYAN}else{RED});

@@ -277,6 +277,17 @@ fn draw_entry(row: usize, e: &Entry) {
 static CHAIN: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 pub fn chain_sample() -> u8 { CHAIN.load(core::sync::atomic::Ordering::Relaxed) }
 
+// Return a consistent retained event and chain verdict from the same lock.
+pub fn timeline(back:usize)->Option<(u64,u64,[u8;22],bool)> {
+    interrupts::without_interrupts(|| {
+        let log=LOG.lock();
+        if back>=CAP || back as u64>=log.count {return None;}
+        let seq=log.count-1-back as u64;
+        let e=&log.entries[(seq%CAP as u64) as usize];
+        Some((seq,e.tick,entry_line(e),verify_locked(&log).0))
+    })
+}
+
 pub fn verify_now() -> (bool,u64) {
     interrupts::without_interrupts(|| verify_locked(&LOG.lock()))
 }

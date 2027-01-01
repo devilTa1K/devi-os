@@ -42,6 +42,8 @@ mod tree;
 mod files;
 mod changes;
 mod shield;
+mod evidence;
+mod forensics;
 mod rtl;
 mod wan;
 mod tls;

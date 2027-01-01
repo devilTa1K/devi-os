@@ -39,6 +39,44 @@ At the shell type `desk`. The dock opens ten windows. Right-click anywhere for W
 | System → Processes | See live IDs, applications and capability masks. Click Next or First to page. Use `kill ID` in Terminal only for a process you intend to stop. |
 | Web | Sign in as operator, enable `wan on` and use the HTTP test below. The reader displays bounded text and runs no scripts. |
 
+## Digital forensics
+
+Boot with `.\run-disk.ps1`. Sign in using `login` or `login analyst`. No network adapter is required. These Terminal commands read absolute paths from the mounted shared volume regardless of your working directory. They never open a private home as an evidence source.
+
+On a disposable disk, use unused names for this exercise.
+
+```text
+shared
+put exhibit hello
+case info /exhibit
+case hex /exhibit
+case hash /exhibit
+case copy /exhibit raw
+case verify /exhibit raw
+case report /exhibit report
+case time 0
+home
+cat report
+cat raw
+```
+
+Expect five bytes, hex `68656c6c6f`, and an exact match. Use `cat report 108` to continue a long report. Run `shared` before creating more shared test data.
+
+| Command | What it reads or writes |
+|---|---|
+| `case info /file` | Signature hint, length, inode slot and shared volume generation. A signature is only a hint. This filesystem has no file timestamps. |
+| `case hex /file [offset]` | Up to 28 bytes in hex and printable ASCII. Input offsets are decimal, row addresses hexadecimal. Try offset 28 for the next page. |
+| `case hash /file` | SHA-256 over the current bytes. Join the three hex lines. Every file command also checks the mounted digest. |
+| `case time [N]` | One retained audit event with sequence, guest ticks since boot and the current ring verification result. Zero is newest. The 64-slot ring can rotate between commands. Use host serial captures for a longer history. |
+| `case copy /file NAME` | Creates an exact byte copy up to 8192 bytes in the signed-in home root. |
+| `case verify /file NAME` | Compares the shared file with that home copy byte for byte. |
+| `case report /file NAME` | Creates a text record of the source path, volume generation, inode, length, signature, collection tick and full SHA-256. Works even when the original exceeds the home size limit. |
+| `case pcap /trace` | Parses classic PCAP 2.4 Ethernet files, both byte orders and both timestamp resolutions. Counts captured bytes, frames, IPv4 TCP and UDP protocol fields, other frames and shortened captures. Shortened frames can also count toward a protocol. No live traffic, stream reconstruction, VLAN decoding or PCAPNG parsing. |
+
+Use `shield mark` then `shield save first.snap` to preserve a baseline. After reboot, log in as the same role, run `shield load first.snap` and `shield check`. If a baseline is already active, save it if needed and run `shield reset` before loading. The loader checks the snapshot format, checksum and path structure. The disk is unencrypted and the checksum is unauthenticated. Keep an independent trusted copy when provenance matters.
+
+Home outputs require disk mode and a new single-component name of up to 24 characters. Each command observes its own snapshot. Recheck the source after copying. These tools examine mounted data and provide no physical write blocker or authenticated chain of custody.
+
 ## Shield security toolkit
 
 Sign in using `login` or `login analyst`. Both roles can use Shield. Open `desk`, press **A** from Workspace, then select **Shield** in Audit. Click **Mark baseline** once and **Check files** after a change. Use **Events** to switch back. The indicator turns orange when a check is needed or differences exist. A second mark cannot silently replace the baseline.
@@ -67,7 +105,8 @@ Expect one addition and the path `/sample.txt`. To inspect an edit, run `shield 
 | `shield diff N [page]` | Repeats the scan and prints change N, starting at 1. Added or changed paths appear first in current slot order, then removed paths in baseline order. Each page shows up to 81 path bytes. Numbers can change after edits. |
 | `shield alerts` and `shield recent` | Shows counts or four newest flagged records from the last 64 retained events. Includes denied calls and refused actions, failed authentication, kills and invalid pointers. Recent also includes failed network requests. Boot demos and manual kills can generate these events. Repeated syscall denials are sampled. |
 | `shield net` | Reports virtual adapter state, sent and received packet counters since boot and network failures in the retained audit ring. Sends no traffic and records no packet payloads. |
-| `shield reset` | Clears the session snapshot. Logout, session expiry and reboot also discard it. |
+| `shield save NAME` / `shield load NAME` | Save or restore a checksummed baseline in the signed-in role's home. |
+| `shield reset` | Clears only the active session snapshot. Logout, session expiry and reboot also discard the RAM copy. |
 
 Checks cover the mounted shared tree only, even if the shell is in a home directory. They exclude private homes, ROM files and the separate Notes volume. The tool compares snapshots and cannot report transient edits that were undone. It does not reread raw sectors or establish that the starting files were trustworthy. A compromised kernel can alter both snapshots and logs. Keep separate host captures for investigations. No networking switch is required.
 

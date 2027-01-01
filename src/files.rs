@@ -295,6 +295,39 @@ pub fn read_chunk(tid:usize,buf:&mut [u8;64])->Option<usize> {
     Some(n)
 }
 
+// Case output always goes to the signed-in role's home root. An absolute
+// shared source and a single validated home name cannot alias one another.
+fn case_home() -> Result<spin::MutexGuard<'static,Store>> {
+    let role=crate::shell::case_role().ok_or(&b"Login required"[..])?;
+    let home=STORES[role].lock();
+    if !cfg!(feature="notes-disk") || home.generation.is_none() || home.target!=role as u8+1 {
+        return Err(b"Home disk offline");
+    }
+    Ok(home)
+}
+
+pub fn case_create(name:&[u8],write:impl FnOnce(&mut [u8])->Result<usize>)->Result<()> {
+    let node=Node::named(0,name,FILE)?;
+    let mut s=case_home()?;
+    if s.tree.child(0,name).is_some(){return Err(b"Home name already exists");}
+    let id=s.tree.vacant()?;
+    let n=write(&mut s.stage[..LEGACY])?;
+    if n>LEGACY {return Err(b"Too large for home");}
+    if !crate::shell::signed_in(){return Err(b"Session expired");}
+    s.change(id,node,Some(n))
+}
+
+pub fn case_read<T>(name:&[u8],read:impl FnOnce(&[u8])->Result<T>)->Result<T> {
+    let s=case_home()?;
+    let id=s.tree.child(0,name).ok_or(&b"Home file missing"[..])?;
+    let node=s.tree.nodes[id];
+    if node.kind!=FILE {return Err(b"Need a home file");}
+    let data=&s.data[id][..node.size as usize];
+    let digest:[u8;32]=Sha256::digest(data).into();
+    if digest!=node.digest {return Err(b"Home digest mismatch");}
+    read(data)
+}
+
 // DPM always addresses the operator's root. Never redirect via the shell's cwd.
 // Only the console executor calls these functions, after checking the session.
 pub(crate) fn app_home() -> Result<spin::MutexGuard<'static,Store>> {

@@ -203,6 +203,7 @@ def network(folder):
             homes.write_bytes(b"DT-ADMIN-V1-QEMU".ljust(1 << 20, b"\0") +
                               b"DT-STAFF-V1-QEMU".ljust(1 << 20, b"\0"))
             with boot(folder, "qemu-system-x86_64", 5, files=True, network=True) as p:
+                check(p, "case info /other", "Login required for case")
                 check(p, "shield mark", "Login required for Shield")
                 check(p, "home", "login required for home")
                 check(p, "wan", "RTL8139 off")
@@ -265,11 +266,32 @@ def network(folder):
                 check(p, "cat test", "path not found")
                 check(p, "home", "operator home")
                 check(p, "cat test", "private")
+                check(p, "case info /test", "path not found")
+                check(p, "case info /other", "ASCII text")
+                check(p, "case hex /other 1", "0001 66746572")
+                check(p, "case hex /other 5", "End of file")
+                check(p, "case hash /other", hashlib.sha256(b"after").hexdigest()[:24])
+                check(p, "case time 0", "Retained chain verified")
+                check(p, "case time 64", "Outside retained log")
+                check(p, "case copy /other raw", "Evidence copied to home")
+                check(p, "case copy /other raw", "Home name already exists")
+                check(p, "case verify /other raw", "Evidence matches")
+                check(p, "case verify /other test", "Evidence differs")
+                check(p, "case report /other note", "Report saved to home")
+                check(p, "cat note", "DevilTalk report v1")
+                check(p, "shield save snap", "Baseline saved to home")
+                check(p, "shield save snap", "Home name already exists")
+                check(p, "shield reset", "Baseline cleared")
+                check(p, "shield load raw", "Invalid saved baseline")
+                check(p, "shield load snap", "Baseline loaded")
+                check(p, "shield check", "Shared files match")
+                print("PASS: case metadata, hex, digest, timeline, copy, verify and report")
                 check(p, "logout", "guest: SECRET revoked")
                 check(p, "shield check", "Login required for Shield")
                 check(p, "cat test", "path not found")
                 check(p, "wan", "RTL8139 off")
             assert homes.read_bytes()[35*512:35*512+7] == b"private"
+            assert b"SHA-256 "+hashlib.sha256(b"after").hexdigest().encode() in homes.read_bytes()[:1<<20]
             with boot(folder, "qemu-system-x86_64", 7, files=True, network=True) as p:
                 check(p, "login analyst", "enter passphrase")
                 for digit in password:
@@ -277,6 +299,23 @@ def network(folder):
                 expect(p, "*" * len(password), timeout=8)
                 keypress(p, "ret")
                 expect(p, "analyst: 5 minute session", timeout=160)
+                check(p, "shield load snap", "Home file missing")
+                check(p, "case verify /other raw", "Home file missing")
+                import struct
+                header = struct.pack("<IHHIIII", 0xa1b2c3d4, 2, 4, 0, 0, 64, 1)
+                frame = bytearray(42)
+                frame[12:15] = bytes.fromhex("080045")
+                frame[17], frame[23], frame[39] = 28, 17, 8
+                capture = header + struct.pack("<IIII", 10, 0, 42, 42) + frame
+                for start in range(0, len(capture), 20):
+                    check(p, "hex trace "+capture[start:start+20].hex(), "saved to disk")
+                    if start == 0:
+                        check(p, "case pcap /trace", "Short PCAP header")
+                check(p, "case info /trace", "Classic PCAP")
+                check(p, "case pcap /trace", "IPv4 UDP 1")
+                expect(p, "Frames 1 Bytes 42", timeout=4)
+                check(p, "rm trace", "saved to disk")
+                print("PASS: isolated role storage and offline PCAP analysis")
                 check(p, "shield verify", "Verified entries")
                 check(p, "shield mark", "Shared baseline saved")
                 check(p, "shield check", "Shared files match")
@@ -296,6 +335,11 @@ def network(folder):
                 expect(p, "*" * len(password), timeout=8)
                 keypress(p, "ret")
                 expect(p, "operator: 5 minute session", timeout=160)
+                check(p, "shield load snap", "Baseline loaded")
+                check(p, "shield check", "Shared files match")
+                check(p, "case verify /other raw", "Evidence matches")
+                check(p, "shield reset", "Baseline cleared")
+                print("PASS: saved baseline and evidence survive reboot")
                 check(p, "wan on", "RTL8139 on")
                 enter(p, "desk")
                 screen = Desktop(p, folder)
