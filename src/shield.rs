@@ -109,7 +109,7 @@ fn persist(save:bool,name:&[u8])->crate::tree::Result<()> {
                 Sha256::digest(&buf[..END])[..]!=buf[END..] {
             return Err(b"Invalid saved baseline");
         }
-        for (node,row) in s.tree.nodes.iter_mut().zip(buf[8..END].chunks_exact_mut(64)) {
+        for (node,row) in s.tree.nodes.iter_mut().zip(buf[8..END].chunks_exact(64)) {
             *node=Node::decode(row).ok_or(&b"Invalid saved node"[..])?;
         }
         if !s.tree.valid(){return Err(b"Invalid saved tree");}
