@@ -39,6 +39,12 @@ At the shell type `desk`. The dock opens ten windows. Right-click anywhere for W
 | System → Processes | See live IDs, applications and capability masks. Click Next or First to page. Use `kill ID` in Terminal only for a process you intend to stop. |
 | Web | Sign in as operator, enable `wan on` and use the HTTP test below. The reader displays bounded text and runs no scripts. |
 
+## Desktop latency checks
+
+Run `python graphics_smoke.py` after a disk build. The first six key samples use the original test sequence. The 30-key summary reports the median, 95th percentile and maximum from QMP submission to an observed change in the Terminal input row. These times include screenshot capture and host scheduling. Compare repeated runs on the same machine. The test also moves the pointer across typed text and checks for leftover pixels.
+
+For a manual check, type in Terminal while moving the pointer, drag a window, and play a short clip while typing. The clock and terminal rows can update independently. Overlapping live windows, panels and changes in window order can still trigger full repaints.
+
 ## Desktop controls
 
 - **Start** opens all ten applications. The dock marks open apps. **Running** switches to any open window, including minimized windows.

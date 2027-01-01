@@ -11,16 +11,21 @@ static QUEUE: Once<ArrayQueue<Motion>> = Once::new();
 static DECODER: Mutex<Decoder> = Mutex::new(Decoder::new());
 static WAKER: AtomicWaker = AtomicWaker::new();
 static ENABLED: AtomicBool = AtomicBool::new(false);
-// Coalesce repaint requests. A pending full repaint always wins.
+// Keep concurrent timer, playback and input requests when coalescing.
+pub const INPUT:u8=1;
+pub const FULL:u8=2;
+pub const CLOCK:u8=4;
+pub const PLAYBACK:u8=8;
+pub const CLIENT:u8=16;
 static REFRESH: AtomicU8 = AtomicU8::new(0);
 
 pub fn enabled() -> bool { ENABLED.load(Relaxed) }
 pub fn redraw() {
-    request(2);
+    request(FULL);
 }
-pub fn redraw_input() { request(1); }
-fn request(level: u8) {
-    if crate::video::active() && REFRESH.fetch_max(level, Release) == 0 { WAKER.wake(); }
+pub fn redraw_input() { request(INPUT); }
+pub fn request(level: u8) {
+    if crate::video::active() && REFRESH.fetch_or(level, Release) == 0 { WAKER.wake(); }
 }
 
 fn status() -> u8 {
@@ -115,5 +120,15 @@ pub async fn run() {
         }).await;
         let refresh = REFRESH.swap(0, AcqRel);
         crate::gui::poll(queue, refresh);
+        // Never drain a stream of frames inside one executor poll. Register
+        // before checking again so an IRQ during composition cannot be lost.
+        let mut yielded = false;
+        core::future::poll_fn(|cx| {
+            if yielded { return Poll::Ready(()); }
+            yielded = true;
+            WAKER.register(cx.waker());
+            if REFRESH.load(Acquire) != 0 || !queue.is_empty() { WAKER.wake(); }
+            Poll::Pending
+        }).await;
     }
 }

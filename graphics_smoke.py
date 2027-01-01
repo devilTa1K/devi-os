@@ -174,7 +174,8 @@ def smoke(exe):
             def input_pixels(frame):
                 return b"".join(frame[(y*W+152)*3:(y*W+222)*3] for y in range(533,551))
             samples = []
-            for key in ["l", "o", "g", "backspace", "backspace", "backspace"]:
+            empty = input_pixels(screen.grab())
+            for key in ["l", "o", "g", "backspace", "backspace", "backspace"] * 5:
                 before = input_pixels(screen.grab())
                 start = time.monotonic()
                 request(p, "send-key", keys=[{"type": "qcode", "data": key}], **{"hold-time": 25})
@@ -184,7 +185,20 @@ def smoke(exe):
                     time.sleep(.01)
                 samples.append(round(1000*(time.monotonic()-start)))
                 time.sleep(.05)
-            print("PASS: terminal key to visible update in ms", samples)
+            print("PASS: terminal key to visible update in ms", samples[:6])
+            print("Terminal 30 keys in ms, median / p95 / max",
+                  (sorted(samples)[14]+sorted(samples)[15])/2, sorted(samples)[28], max(samples))
+            screen.wait("input row restored", lambda f: input_pixels(f)==empty)
+            # Move the pointer while editing. Confirm its backing pixels are
+            # restored after both key presses and periodic clock updates.
+            screen.move(165, 537)
+            keypress(p, "x")
+            screen.move(290, 537)
+            screen.wait("typed character under cursor", lambda f: input_pixels(f)!=empty)
+            keypress(p, "backspace")
+            time.sleep(.8)
+            screen.wait("no cursor or glyph trail", lambda f: input_pixels(f)==empty)
+            print("PASS: cursor restoration across terminal and clock updates")
             screen.click(512, 723)
             save_png(screen.at(122, 118, 0xB4A1FF), "windows")
             screen.click(420, 423)

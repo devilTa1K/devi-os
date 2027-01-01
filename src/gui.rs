@@ -548,17 +548,7 @@ impl Ui {
         }
     }
 
-    fn draw(&self,c:&mut Canvas) {
-        if self.plain { c.fill(0,0,1024,768,0x132338); }
-        else if self.wallpaper==0 {wallpaper(c);}
-        else {
-            let (a,b)=if self.wallpaper==3 {(blend(self.custom,0x000000,175),self.custom)}else if self.wallpaper==1 {(0x073347,0x219785)}else{(0x181839,0x875493)};
-            for y in 0..768 {c.fill(0,y,1024,1,blend(a,b,(y/3) as u32));}
-            for i in 0..7 {
-                let d=480-i*58;
-                c.round(540+i*29,130+i*29,d,d,d/2,blend(a,b,((i*89+110)%256) as u32));
-            }
-        }
+    fn bar(&self,c:&mut Canvas) {
         c.fill(0,0,1024,36,0x09121f);
         c.line(18,10,26,24,MINT); c.line(26,24,34,10,MINT);
         c.line(23,10,29,19,INK);
@@ -574,6 +564,20 @@ impl Ui {
         c.text(773,9,b"Power",MUTED);
         if let Some(date)=self.date {c.text(911,9,&date.clock(),INK);}
         else {c.text(911,9,b"--:--",MUTED);}
+    }
+
+    fn draw(&self,c:&mut Canvas) {
+        if self.plain { c.fill(0,0,1024,768,0x132338); }
+        else if self.wallpaper==0 {wallpaper(c);}
+        else {
+            let (a,b)=if self.wallpaper==3 {(blend(self.custom,0x000000,175),self.custom)}else if self.wallpaper==1 {(0x073347,0x219785)}else{(0x181839,0x875493)};
+            for y in 0..768 {c.fill(0,y,1024,1,blend(a,b,(y/3) as u32));}
+            for i in 0..7 {
+                let d=480-i*58;
+                c.round(540+i*29,130+i*29,d,d,d/2,blend(a,b,((i*89+110)%256) as u32));
+            }
+        }
+        self.bar(c);
         for &id in &self.windows.order {
             if self.windows.items[id].visible() {self.window(c,id);}
         }
@@ -600,23 +604,61 @@ impl Ui {
         self.top_panel(c);
     }
 
-    fn present(&self,full:bool,input:bool,old:(i32,i32)) {
+    fn present(&self,mut full:bool,refresh:u8,old:(i32,i32)) {
         crate::canvas::LIGHT.store(self.light,Ordering::Relaxed);
+        use crate::mouse::{CLOCK,PLAYBACK,CLIENT,INPUT};
         let mut c=FRAME.lock();
+        let tick=refresh&CLOCK!=0;
+        let play=refresh&PLAYBACK!=0;
+        let focus=self.windows.focus();
+        let mut client=refresh&CLIENT!=0;
+        // Timed changes in a background window require normal z-order
+        // composition. Frontmost clients may redraw in place.
+        if tick || play {
+            for id in [SYSTEM,AUDIT,WEB,FILES,STORE,MEDIA] {
+                let due=if id==MEDIA {play} else {tick};
+                if due && self.windows.items[id].visible() {
+                    if focus==Some(id) {client=true;} else {full=true;}
+                }
+            }
+        }
+        let mut rows=if full || tick || refresh&INPUT!=0 {video::take_rows()} else {0};
+        if !self.windows.items[TERM].visible() {rows=0;}
+        if rows!=0 && focus!=Some(TERM) {full=true;}
+        if refresh!=0 && (self.panel!=0 || dock_hover(self.x,self.y).is_some()) {full=true;}
+        if client {
+            // A snapped window can extend its shadow under the dock.
+            if let Some(id)=focus {
+                let r=self.windows.items[id].bounds();
+                if r.y+r.h+7>691 {full=true;}
+            }
+        }
         if full {
             self.draw(&mut c);
             video::present(&c.0,0,0,W,H);
         } else {
             video::present(&c.0,old.0 as usize,old.1 as usize,18,24);
-            if input && self.windows.focus()==Some(TERM) {
+            if tick || play {
+                self.bar(&mut c);
+                video::present(&c.0,0,0,W,36);
+            }
+            if let Some(id)=focus.filter(|_|client) {
+                let r=self.windows.items[id].bounds();
+                self.window(&mut c,id);
+                video::present(&c.0,r.x as usize,r.y as usize,(r.w+3) as usize,(r.h+7) as usize);
+            } else if rows!=0 {
                 // Only patch the frontmost window. Match the centering used by window().
                 let r=self.windows.items[TERM].bounds();
                 let x=r.x+(r.w-DEFAULT[TERM].w)/2;
                 let y=r.y+(r.h-DEFAULT[TERM].h)/2;
-                let top=y+50+crate::INPUT_ROW as i32*18;
-                c.fill(x+16,top,800,18,0x080f1c);
-                terminal_row(&mut c,x,y,crate::INPUT_ROW);
-                video::present(&c.0,(x+16) as usize,top as usize,800,18);
+                while rows!=0 {
+                    let row=rows.trailing_zeros() as usize;
+                    rows &= rows-1;
+                    let top=y+50+row as i32*18;
+                    c.fill(x+16,top,800,18,0x080f1c);
+                    terminal_row(&mut c,x,y,row);
+                    video::present(&c.0,(x+16) as usize,top as usize,800,18);
+                }
             }
         }
         // Restore backing pixels after presenting the pointer so no trail remains.
@@ -648,14 +690,14 @@ pub fn open_store() {
     if !video::start(){crate::shell::out(b"graphics unavailable",crate::RED);return;}
     let mut ui=UI.lock();
     ui.launch(STORE);
-    ui.present(true,false,(0,0));
+    ui.present(true,0,(0,0));
 }
 
 pub fn open() {
     if !video::start() {crate::desktop::open(); return;}
     let mut ui=UI.lock();
     ui.launch(HOME);
-    ui.present(true,false,(0,0));
+    ui.present(true,0,(0,0));
 }
 
 pub fn shortcut(code:u8){
@@ -687,8 +729,11 @@ pub fn handle(c:char)->bool {
         crate::mouse::redraw_input();
         return false;
     }
+    let before=ui.windows.focus();
     let consumed=ui.key(c);
-    crate::mouse::redraw();
+    if before==ui.windows.focus() && matches!(before,Some(NOTES|CALC|FILES|WEB|MEDIA)) {
+        crate::mouse::request(crate::mouse::CLIENT);
+    } else {crate::mouse::redraw();}
     consumed
 }
 
@@ -701,18 +746,19 @@ fn dock_hover(x:i32,y:i32)->Option<usize>{
 pub fn poll(queue:&ArrayQueue<Motion>,refresh:u8) {
     if !video::active() {return;}
     let mut ui=UI.lock();
-    if let Some(date)=crate::calendar::rtc(){ui.date=Some(date);}
+    if refresh&crate::mouse::CLOCK!=0 || ui.date.is_none() {
+        if let Some(date)=crate::calendar::rtc(){ui.date=Some(date);}
+    }
     let old=(ui.x,ui.y);
-    let mut full=crate::appwin::service(&mut ui.windows) || refresh==2;
+    let mut full=crate::appwin::service(&mut ui.windows) || refresh&crate::mouse::FULL!=0;
     for _ in 0..128 {
         let Some(e)=queue.pop() else {break;};
         full|=ui.event(e);
     }
     if crate::media::poll(){ui.launch(MEDIA);full=true;}
     full|=dock_hover(old.0,old.1)!=dock_hover(ui.x,ui.y);
-    if ui.panel!=0 && refresh==1 {full=true;}
     if full || refresh!=0 || old!=(ui.x,ui.y) {
-        ui.present(full,refresh==1,old);
+        ui.present(full,refresh,old);
     }
 }
 

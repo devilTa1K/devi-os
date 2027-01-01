@@ -42,7 +42,7 @@ pub fn open(bytes:&[u8],name:&[u8])->bool{
     crate::mouse::redraw();
     true
 }
-pub fn tick(){if ACTIVE.load(Relaxed){crate::mouse::redraw();}}
+pub fn tick(){if ACTIVE.load(Relaxed){crate::mouse::request(crate::mouse::PLAYBACK);}}
 pub fn poll()->bool{
     if ACTIVE.load(Relaxed){PLAYER.lock().advance();}
     RAISE.swap(false,Relaxed)

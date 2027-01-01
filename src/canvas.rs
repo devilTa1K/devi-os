@@ -37,13 +37,28 @@ impl Canvas {
         let a = x.max(0);
         let b = (x+w).min(W as i32);
         if b <= a { return; }
+        let width=(b-a) as usize;
+        let pair=u64::from(c)*0x1_0000_0001;
         for j in y.max(0)..(y+h).min(H as i32) {
-            let i = j as usize*W + a as usize;
-            // SAFETY: the row is clipped to the array, x86_64 has no SIMD in the kernel.
-            unsafe {
-                core::arch::asm!("cld","rep stosd", inout("rdi") self.0.as_mut_ptr().add(i) => _,
-                    inout("rcx") (b-a) as usize => _, in("eax") c, options(nostack));
+            let i=j as usize*W+a as usize;
+            let mut span=&mut self.0[i..i+width];
+            // In software emulation, repeated string instructions can loop
+            // once per pixel. Use plain integer stores for each 64-byte run.
+            while span.len()>=16 {
+                let (block,tail)=span.split_at_mut(16);
+                // SAFETY: eight unaligned x86 stores cover exactly this block.
+                unsafe {
+                    core::arch::asm!(
+                        "mov [{p}], {v}", "mov [{p}+8], {v}",
+                        "mov [{p}+16], {v}", "mov [{p}+24], {v}",
+                        "mov [{p}+32], {v}", "mov [{p}+40], {v}",
+                        "mov [{p}+48], {v}", "mov [{p}+56], {v}",
+                        p=in(reg) block.as_mut_ptr(), v=in(reg) pair,
+                        options(nostack,preserves_flags));
+                }
+                span=tail;
             }
+            for pixel in span { *pixel=c; }
         }
     }
 

@@ -8,6 +8,10 @@ pub const H: usize = 768;
 const BASE: u64 = 0xffff_c480_0000_0000;
 static READY: AtomicBool = AtomicBool::new(false);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+// Writers may interrupt composition. Changes after a swap belong to the next pass.
+static ROWS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub fn take_rows() -> u32 { ROWS.swap(0, Acquire) }
+
 static CELLS: [AtomicU16; 2000] = [const { AtomicU16::new(0) }; 2000];
 
 fn pci(slot: u32, offset: u32) -> u32 {
@@ -74,7 +78,11 @@ pub fn start() -> bool {
 
 pub fn cell(i: usize) -> [u8; 2] { CELLS[i].load(Relaxed).to_le_bytes() }
 pub fn put(i: usize, ch: u8, color: u8) {
-    CELLS[i].store(u16::from_le_bytes([ch, color]), Relaxed);
+    let value = u16::from_le_bytes([ch, color]);
+    if CELLS[i].load(Relaxed) != value {
+        CELLS[i].store(value, Relaxed);
+        ROWS.fetch_or(1 << (i / 80), Release);
+    }
 }
 
 pub fn present(frame: &[u32; W*H], x: usize, y: usize, w: usize, h: usize) {
@@ -85,13 +93,27 @@ pub fn present(frame: &[u32; W*H], x: usize, y: usize, w: usize, h: usize) {
     let count = if width == W { width*height } else { width };
     for row in 0..rows {
         let offset = (y+row)*W + x;
-        // SAFETY: equal bounded spans in disjoint RAM and device memory.
-        // Explicit string stores keep the compiler from eliding MMIO writes.
+        let src=&frame[offset..offset+count];
+        // SAFETY: the clipped row lies inside the mapped linear framebuffer.
+        // Align device writes to eight bytes and keep both edge pixels exact.
         unsafe {
-            core::arch::asm!("cld", "rep movsd",
-                inout("rsi") frame.as_ptr().add(offset) => _,
-                inout("rdi") (BASE as *mut u32).add(offset) => _,
-                inout("rcx") count => _, options(nostack));
+            let dst=(BASE as *mut u32).add(offset);
+            let mut i=0;
+            if offset&1!=0 && count!=0 {
+                dst.write_volatile(src[0]);
+                i=1;
+            }
+            while i+8<=count {
+                for j in [0,2,4,6] {
+                    let pair=src.as_ptr().add(i+j).cast::<u64>().read_unaligned();
+                    dst.add(i+j).cast::<u64>().write_volatile(pair);
+                }
+                i+=8;
+            }
+            while i<count {
+                dst.add(i).write_volatile(src[i]);
+                i+=1;
+            }
         }
     }
 }
