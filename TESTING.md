@@ -39,6 +39,38 @@ At the shell type `desk`. The dock opens ten windows. Right-click anywhere for W
 | System → Processes | See live IDs, applications and capability masks. Click Next or First to page. Use `kill ID` in Terminal only for a process you intend to stop. |
 | Web | Sign in as operator, enable `wan on` and use the HTTP test below. The reader displays bounded text and runs no scripts. |
 
+## Shield security toolkit
+
+Sign in using `login` or `login analyst`. Both roles can use Shield. Open `desk`, press **A** from Workspace, then select **Shield** in Audit. Click **Mark baseline** once and **Check files** after a change. Use **Events** to switch back. The indicator turns orange when a check is needed or differences exist. A second mark cannot silently replace the baseline.
+
+In Terminal, run this exercise on a disposable disk with an unused name. Start with no active baseline.
+
+```text
+shared
+shield verify
+shield mark
+put sample.txt hello
+shield check
+shield diff 1
+shield alerts
+shield recent
+shield net
+```
+
+Expect one addition and the path `/sample.txt`. To inspect an edit, run `shield reset`, then `shield mark`, change the file with `put sample.txt updated` and run `shield check`. Reset discards the current snapshot. It does not delete files.
+
+| Command | Interpretation |
+|---|---|
+| `shield` or `shield verify` | Recomputes the retained chain and reports the retained count or first failing sequence. The GUI uses the latest periodic verification. |
+| `shield mark` | Records the current shared paths, types, sizes and SHA-256 digests in RAM. Choose a known-good starting state. |
+| `shield check` | Rehashes mounted shared file bytes, checks stored digests and compares paths, types, sizes and hashes. Includes directories. A rename counts as removal and addition. |
+| `shield diff N [page]` | Repeats the scan and prints change N, starting at 1. Added or changed paths appear first in current slot order, then removed paths in baseline order. Each page shows up to 81 path bytes. Numbers can change after edits. |
+| `shield alerts` and `shield recent` | Shows counts or four newest flagged records from the last 64 retained events. Includes denied calls and refused actions, failed authentication, kills and invalid pointers. Recent also includes failed network requests. Boot demos and manual kills can generate these events. Repeated syscall denials are sampled. |
+| `shield net` | Reports virtual adapter state, sent and received packet counters since boot and network failures in the retained audit ring. Sends no traffic and records no packet payloads. |
+| `shield reset` | Clears the session snapshot. Logout, session expiry and reboot also discard it. |
+
+Checks cover the mounted shared tree only, even if the shell is in a home directory. They exclude private homes, ROM files and the separate Notes volume. The tool compares snapshots and cannot report transient edits that were undone. It does not reread raw sectors or establish that the starting files were trustworthy. A compromised kernel can alter both snapshots and logs. Keep separate host captures for investigations. No networking switch is required.
+
 ## Desktop latency checks
 
 Run `python graphics_smoke.py` after a disk build. The first six key samples use the original test sequence. The 30-key summary reports the median, 95th percentile and maximum from QMP submission to an observed change in the Terminal input row. These times include screenshot capture and host scheduling. Compare repeated runs on the same machine. The test also moves the pointer across typed text and checks for leftover pixels.

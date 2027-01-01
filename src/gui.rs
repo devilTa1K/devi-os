@@ -117,7 +117,7 @@ fn icon(c:&mut Canvas,id:usize,x:i32,y:i32) {
 }
 
 struct Ui {
-    capture:Option<usize>, windows:Windows, store:crate::store::StoreUi,
+    shield:bool, capture:Option<usize>, windows:Windows, store:crate::store::StoreUi,
     panel:u8, confirm:u8, deadline:u64, date:Option<crate::calendar::Date>,
     light:bool, wallpaper:u8, custom:u32, hex:[u8;6], digits:Option<usize>,
     plain:bool, fast:bool, bright:bool, tasks:bool, first:usize,
@@ -127,7 +127,7 @@ struct Ui {
 }
 impl Ui {
     const fn new()->Self {
-        Self{capture:None,windows:Windows::new(),store:crate::store::StoreUi::new(),panel:0,confirm:0,deadline:0,date:None,light:false,wallpaper:0,custom:0,hex:[0;6],digits:None,plain:false,fast:false,bright:false,tasks:false,first:0,x:512,y:384,buttons:0,slot:0,note:[0;64],len:0,
+        Self{shield:false,capture:None,windows:Windows::new(),store:crate::store::StoreUi::new(),panel:0,confirm:0,deadline:0,date:None,light:false,wallpaper:0,custom:0,hex:[0;6],digits:None,plain:false,fast:false,bright:false,tasks:false,first:0,x:512,y:384,buttons:0,slot:0,note:[0;64],len:0,
             dirty:false,notice:b"",expression:[0;28],count:0,result:false,error:false}
     }
 
@@ -290,6 +290,10 @@ impl Ui {
             i if i>=APP=>{
                 self.capture=Some(i);
                 self.pointer(i,2);
+            }
+            AUDIT=>{
+                if Rect::new(308,46,146,30).has(u,v) {self.shield=!self.shield;}
+                else if self.shield {crate::shield::press(u,v);}
             }
             MEDIA=>if crate::media::press(u,v){self.launch(FILES);},
             STORE=>if self.store.press(u,v) {self.launch(TERM);},
@@ -535,7 +539,10 @@ impl Ui {
                 c.text(x+278,y+315,b"Processes",MINT);
             }
             _=>{
-                c.text(x+24,y+53,b"RECENT EVENTS                    NEWEST",MUTED);
+                c.text(x+24,y+53,if self.shield {b"SHIELD  /  SECURITY"} else {b"RECENT EVENTS"},MUTED);
+                c.round(x+308,y+46,146,30,8,PANEL);
+                c.text(x+349,y+52,if self.shield {b"Events"} else {b"Shield"},MINT);
+                if self.shield {crate::shield::draw(c,x,y);return;}
                 for j in 0..11 {
                     if let Some((line,warning))=crate::audit::newest_line(j) {
                         let v=y+80+j as i32*26;

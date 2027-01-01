@@ -8,6 +8,10 @@ Start with [Windows setup and the QEMU checklist](TESTING.md). For a persistent 
 
 Try the [new desktop walkthrough](TESTING.md#try-the-new-desktop). For optional dynamic storage and networking, run `.\run-disk.ps1 -LargeFiles -Network`. The first conversion preserves V1. Later V1 and V2 writes are independent.
 
+## Shield security toolkit
+
+Run `login` or `login analyst`. In `desk`, press **A** from Workspace and select **Shield** in Audit. Mark a shared-file baseline, check for changes and view recent security events and network activity. In Terminal, try `shield help`. See [the Shield walkthrough](TESTING.md#shield-security-toolkit) for scope and limits.
+
 ## Media
 
 Start with `.\run-disk.ps1 -Audio`, type `desk`, then press **M**. Open a BMP, PCM WAV or raw AVI from Files, or attach one file up to 4 MiB with `-Media`. See [playback and controls](TESTING.md#media-and-sound).

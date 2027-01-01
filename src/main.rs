@@ -40,6 +40,8 @@ mod disk;
 mod volume;
 mod tree;
 mod files;
+mod changes;
+mod shield;
 mod rtl;
 mod wan;
 mod tls;

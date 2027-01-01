@@ -37,6 +37,8 @@ mod wan {
 #[path="src/page.rs"] mod page;
 #[path="src/windows.rs"] mod windows;
 #[path="src/rotation.rs"] mod rotation;
+#[path="src/tree.rs"] mod tree;
+#[path="src/changes.rs"] mod changes;
 #[path="src/font.rs"] mod font;
 #[path="user/hello/src/math.rs"] mod math;
 #[path="src/canvas.rs"] mod pixels;

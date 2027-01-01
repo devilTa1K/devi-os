@@ -191,7 +191,7 @@ fn arg_name(kind: u8, arg: u64) -> &'static [u8; 8] {
         (LINK, 0) => b"OFF     ",
         (LINK, 1) => b"ON      ",
         (LINK, 2) => b"UDP     ",
-        (LINK, 3) => b"HTTP    ",
+        (LINK, 3) => b"WEB     ",
         (LINK, 4) => b"DNS     ",
         (LINK, 6) => b"DHCP    ",
         (LINK, _) => b"FAILED  ",
@@ -272,10 +272,52 @@ fn draw_entry(row: usize, e: &Entry) {
     put_str(row, 2, &buf, color);
 }
 
+// The existing half-second monitor verifies the chain. Do not hash the
+// entire ring again on each pointer movement or window repaint.
+static CHAIN: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+pub fn chain_sample() -> u8 { CHAIN.load(core::sync::atomic::Ordering::Relaxed) }
+
+pub fn verify_now() -> (bool,u64) {
+    interrupts::without_interrupts(|| verify_locked(&LOG.lock()))
+}
+
+pub struct Review {
+    pub retained: usize,
+    pub denied: usize,
+    pub auth: usize,
+    pub kills: usize,
+    pub pointers: usize,
+    pub failed_net: usize,
+    pub recent: [Option<[u8;22]>;4],
+}
+
+pub fn review() -> Review {
+    interrupts::without_interrupts(|| {
+        let log = LOG.lock();
+        let mut r = Review { retained: log.count.min(CAP as u64) as usize,
+            denied:0, auth:0, kills:0, pointers:0, failed_net:0, recent:[None;4] };
+        let mut shown=0;
+        for i in 0..r.retained {
+            let e=&log.entries[((log.count-1-i as u64)%CAP as u64) as usize];
+            match (e.kind,e.arg) {
+                (DENY,_) | (SESSION,3) => r.denied+=1,
+                (AUTH_FAIL,_) => r.auth+=1,
+                (KILL,_) => r.kills+=1,
+                (BADPTR,_) => r.pointers+=1,
+                (LINK,5) => r.failed_net+=1,
+                _ => continue,
+            }
+            if shown<4 { r.recent[shown]=Some(entry_line(e)); shown+=1; }
+        }
+        r
+    })
+}
+
 pub fn draw_panel() {
     interrupts::without_interrupts(|| {
         let log = LOG.lock();
         let (ok, bad) = verify_locked(&log);
+        CHAIN.store(if ok {1} else {2},core::sync::atomic::Ordering::Relaxed);
 
         put_str(14, 2, b"-- AUDIT LOG --", CYAN);
         put_str(15, 2, b"Entries:", GRAY);

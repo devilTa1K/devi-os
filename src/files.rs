@@ -34,6 +34,13 @@ pub fn mount() {
     }
 }
 
+// The integrity tool never follows the console's private volume selector.
+// Borrow the mounted view under its lock to avoid a mixed-generation scan.
+pub fn inspect_shared<T>(inspect: impl FnOnce(&Store,u64) -> T) -> Option<T> {
+    let s = STORES[0].lock();
+    Some(inspect(&s,s.generation?))
+}
+
 pub fn private() -> bool { ACTIVE.load(Ordering::Relaxed) != 0 }
 
 pub fn shared() {
