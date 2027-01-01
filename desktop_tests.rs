@@ -36,6 +36,30 @@ mod wan {
 #[path="src/reader.rs"] mod reader;
 #[path="src/page.rs"] mod page;
 #[path="src/windows.rs"] mod windows;
+#[path="src/rotation.rs"] mod rotation;
+#[path="src/font.rs"] mod font;
+#[path="user/hello/src/math.rs"] mod math;
+#[path="src/canvas.rs"] mod pixels;
+
+#[test]
+fn fast_fill_respects_odd_edges_and_clipping() {
+    std::thread::Builder::new().stack_size(16<<20).spawn(|| {
+        use video::{W,H};
+        let mut c = pixels::Canvas([0;W*H]);
+        let mut expected = vec![0u32;W*H];
+        for (x,y,w,h) in [(-3,0,22,3),(1,4,16,1),(3,8,63,2),
+                           (1005,13,100,2),(0,767,1024,8),(1023,6,1,1)] {
+            let color = 0xabcdef + y as u32;
+            c.fill(x,y,w,h,color);
+            for j in y..(y+h).min(H as i32) {
+                for i in x.max(0)..(x+w).min(W as i32) {
+                    expected[j as usize*W+i as usize] = color;
+                }
+            }
+        }
+        assert!(c.0[..] == expected[..]);
+    }).unwrap().join().unwrap();
+}
 #[path="src/web.rs"] mod web;
 #[path="src/calendar.rs"] mod calendar;
 #[path="src/http.rs"] mod http;

@@ -1,3 +1,5 @@
+#[path = "rotation.rs"]
+mod rotation;
 use crate::memory;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -38,7 +40,7 @@ struct Scheduler {
     threads: Vec<Thread>,
     current: usize,
     // A short input turn must resume the ordinary rotation where it left off.
-    rotation: usize,
+    rotation: rotation::Rotation,
 }
 
 impl Scheduler {
@@ -54,11 +56,11 @@ impl Scheduler {
         if input && self.current != 0 {
             self.current = 0;
         } else {
-            for _ in 0..n {
-                self.rotation = (self.rotation + 1) % n;
-                if !self.threads[self.rotation].dead { break; }
-            }
-            self.current = self.rotation;
+            let threads = &self.threads;
+            self.current = self.rotation.next(n, crate::video::active(), |id| {
+                let t = &threads[id];
+                (t.dead, t.cr3 != 0 && t.program == u8::MAX)
+            });
         }
         let next = &self.threads[self.current];
         if next.kstack_top != 0 {
@@ -93,7 +95,7 @@ pub fn init() {
                 _stack: Vec::new().into_boxed_slice(),
             }],
             current: 0,
-            rotation: 0,
+            rotation: rotation::Rotation::default(),
         });
     });
 }

@@ -111,24 +111,16 @@ pub fn interrupt() {
 pub async fn run() {
     use core::task::Poll;
     let queue = QUEUE.get().expect("mouse queue");
-    loop {
-        core::future::poll_fn(|cx| {
-            WAKER.register(cx.waker());
-            if REFRESH.load(Acquire) != 0 || !queue.is_empty() {
-                Poll::Ready(())
-            } else { Poll::Pending }
-        }).await;
+    // One frame per executor turn. The previous wake consumed the registered
+    // waker. Rearm only after drawing to avoid duplicate queue entries during
+    // continuous motion, then check again for events that raced the redraw.
+    core::future::poll_fn(|cx| {
         let refresh = REFRESH.swap(0, AcqRel);
-        crate::gui::poll(queue, refresh);
-        // Never drain a stream of frames inside one executor poll. Register
-        // before checking again so an IRQ during composition cannot be lost.
-        let mut yielded = false;
-        core::future::poll_fn(|cx| {
-            if yielded { return Poll::Ready(()); }
-            yielded = true;
-            WAKER.register(cx.waker());
-            if REFRESH.load(Acquire) != 0 || !queue.is_empty() { WAKER.wake(); }
-            Poll::Pending
-        }).await;
-    }
+        if refresh != 0 || !queue.is_empty() {
+            crate::gui::poll(queue, refresh);
+        }
+        WAKER.register(cx.waker());
+        if REFRESH.load(Acquire) != 0 || !queue.is_empty() { WAKER.wake(); }
+        Poll::<()>::Pending
+    }).await;
 }

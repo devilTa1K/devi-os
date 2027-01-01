@@ -43,7 +43,7 @@ At the shell type `desk`. The dock opens ten windows. Right-click anywhere for W
 
 Run `python graphics_smoke.py` after a disk build. The first six key samples use the original test sequence. The 30-key summary reports the median, 95th percentile and maximum from QMP submission to an observed change in the Terminal input row. These times include screenshot capture and host scheduling. Compare repeated runs on the same machine. The test also moves the pointer across typed text and checks for leftover pixels.
 
-For a manual check, type in Terminal while moving the pointer, drag a window, and play a short clip while typing. The clock and terminal rows can update independently. Overlapping live windows, panels and changes in window order can still trigger full repaints.
+For a manual check, type in Terminal while moving the pointer, drag a window, and play a short clip while typing. In graphics mode each synthetic boot demo gets one turn per eight rotations. Kernel tasks and launched programs keep their regular turns. This slows the demo counters. Text mode retains the original schedule. The clock and terminal rows can update independently. Overlapping live windows, panels and changes in window order can still trigger full repaints.
 
 ## Desktop controls
 
