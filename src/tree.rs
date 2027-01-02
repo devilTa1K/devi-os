@@ -145,6 +145,7 @@ impl Tree {
         Some(used)
     }
 
+    #[cfg(any(test, feature="notes-disk"))]
     pub fn layout_ok(&self,dynamic:bool)->bool {
         if dynamic {self.occupation().is_some()}
         else {self.nodes.iter().all(|n| n.start==0 && n.size as usize<=LEGACY)}

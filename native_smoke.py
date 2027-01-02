@@ -102,7 +102,7 @@ def extra(folder, fs):
     source = folder/"source.img"
     payload = folder/"source.png"
     payload.write_bytes(png())
-    second = bytes(range(251))*80
+    second = bytes(range(251))*(9000 if fs=='nested' else 80)
     if fs == "nested":
         with source.open("xb") as f:
             f.truncate(64<<20)
@@ -120,7 +120,7 @@ def extra(folder, fs):
         make(folder,"NTFS" if fs=="runs" else fs,source,payload)
     before = hashlib.sha256(source.read_bytes()).digest()
     output = folder/"output.img"
-    output.write_bytes((b"DTOUT058"+(2048).to_bytes(4,"little")).ljust(1<<20,b"\0"))
+    output.write_bytes((b"DTOUT058"+(8192).to_bytes(4,"little")).ljust(4<<20,b"\0"))
     with boot(folder,"qemu-system-x86_64",59,native=True) as p:
         enter(p,"login")
         expect(p,"enter passphrase",timeout=12)
@@ -146,6 +146,15 @@ def extra(folder, fs):
             screen.click(855,509)
             screen.wait("verified "+fs,lambda f:len(receipts(output))==n,timeout=45)
             screen.at(68,243,0x62EED3)
+        if fs=="nested":
+            screen.click(855,509)
+            screen.click(855,509)
+            screen.wait("first receipt",lambda f:pixel(f,68,243)==0xFF907D and len(receipts(output))==1,timeout=30)
+            screen.click(855,563)
+            screen.at(68,243,0x62EED3)
+            saved = receipts(output)
+            assert len(saved)==1 and saved[0][1]==png()
+            save_png(screen.grab(),"nested-stopped")
         recover(2 if fs=="nested" else 1)
         if fs=="ext4":
             screen.click(322,509)

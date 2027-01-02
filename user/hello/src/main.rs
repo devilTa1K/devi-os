@@ -1,14 +1,17 @@
 #![no_std]
 #![no_main]
 
+#[cfg(not(any(feature="calc", feature="notes", feature="send", feature="recv", feature="review", feature="view")))]
 use core::arch::asm;
 use core::panic::PanicInfo;
 
+#[cfg(not(any(feature="calc", feature="notes", feature="send", feature="recv", feature="review", feature="view")))]
 const SYS_WRITE: u64 = 6;
-#[allow(dead_code)]
+#[cfg(feature="bad")]
 const BADPTR: u64 = u64::MAX - 2;
 
 /// Ask the kernel to show `len` bytes at `ptr` in the shell window.
+#[cfg(not(any(feature="calc", feature="notes", feature="send", feature="recv", feature="review", feature="view")))]
 fn write_raw(ptr: u64, len: u64) -> u64 {
     let ret: u64;
     // SAFETY: int 0x80 enters the kernel's syscall gate, which preserves every
@@ -25,6 +28,7 @@ fn write_raw(ptr: u64, len: u64) -> u64 {
     ret
 }
 
+#[cfg(not(any(feature="calc", feature="notes", feature="send", feature="recv", feature="review", feature="view")))]
 fn write(msg: &[u8]) -> u64 {
     write_raw(msg.as_ptr() as u64, msg.len() as u64)
 }

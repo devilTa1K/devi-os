@@ -2,7 +2,9 @@
 //! COM2 carries fixed actions and bounded display text, never paths or credentials.
 use alloc::{format,string::String};
 use core::sync::atomic::{AtomicBool,AtomicU32,Ordering::Relaxed};
-use crate::{canvas::Canvas,files,shell,tree::Result,interrupts::ticks};
+#[cfg(feature="notes-disk")]
+use crate::files;
+use crate::{canvas::Canvas,shell,tree::Result,interrupts::ticks};
 use spin::Mutex;
 use x86_64::instructions::port::Port;
 
@@ -45,7 +47,13 @@ struct Desk {
     #[cfg(feature="notes-disk")]
     fat:crate::native_fat::Recovery,
     text:String, incoming:String, tag:String, since:u64, host:bool,
-    path:String, generation:u64, restored:String, confirm:usize, until:u64,
+    #[cfg(feature="notes-disk")]
+    path:String,
+    #[cfg(feature="notes-disk")]
+    generation:u64,
+    #[cfg(feature="notes-disk")]
+    restored:String,
+    confirm:usize, until:u64,
 }
 impl Desk {
     const fn new()->Self {
@@ -53,7 +61,13 @@ impl Desk {
             #[cfg(feature="notes-disk")]
             fat:crate::native_fat::Recovery::new(),
             text:String::new(),incoming:String::new(),tag:String::new(),since:0,host:false,
-             path:String::new(),generation:0,restored:String::new(),confirm:99,until:0}
+             #[cfg(feature="notes-disk")]
+             path:String::new(),
+             #[cfg(feature="notes-disk")]
+             generation:0,
+             #[cfg(feature="notes-disk")]
+             restored:String::new(),
+             confirm:99,until:0}
     }
 
     fn send(&mut self,op:u8)->Result<()> {
