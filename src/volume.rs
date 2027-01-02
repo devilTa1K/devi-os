@@ -22,20 +22,26 @@ fn extent(id: usize, node: Node) -> usize {
     else {19 + ((id - 1) * 2 + node.bank as usize) * 16}
 }
 
-fn load(s: &mut Store, bank: usize, header: &Sector) -> Option<u64> {
+fn metadata(target: u8, dynamic: bool, tree: &mut crate::tree::Tree,
+            bank: usize, header: &Sector) -> Option<u64> {
     let gen = u64::from_le_bytes(header[8..16].try_into().ok()?);
-    let magic=if s.dynamic {b"DTFS0002"} else {b"DTFS0001"};
+    let magic=if dynamic {b"DTFS0002"} else {b"DTFS0001"};
     if &header[..8] != magic || gen == 0 || gen as usize % 2 != bank
         || Sha256::digest(&header[..480])[..] != header[480..] { return None; }
     let mut hash = Sha256::new();
     for i in 0..8 {
-        let block = read(s.target, 3 + bank * 8 + i)?;
+        let block = read(target, 3 + bank * 8 + i)?;
         hash.update(block);
         for (j, row) in block.chunks_exact(64).enumerate() {
-            s.tree.nodes[8*i+j] = Node::decode(row)?;
+            tree.nodes[8*i+j] = Node::decode(row)?;
         }
     }
-    if hash.finalize()[..] != header[16..48] || !s.tree.valid() || !s.tree.layout_ok(s.dynamic) { return None; }
+    if hash.finalize()[..] != header[16..48] || !tree.valid() || !tree.layout_ok(dynamic) { return None; }
+    Some(gen)
+}
+
+fn load(s: &mut Store, bank: usize, header: &Sector) -> Option<u64> {
+    let gen = metadata(s.target, s.dynamic, &mut s.tree, bank, header)?;
     for id in 1..N {
         let node = s.tree.nodes[id];
         if node.kind != FILE { continue; }
@@ -46,6 +52,31 @@ fn load(s: &mut Store, bank: usize, header: &Sector) -> Option<u64> {
         if Sha256::digest(data)[..] != node.digest { return None; }
     }
     Some(gen)
+}
+
+// Only read the shared device. Keep the historical table off the kernel stack.
+pub fn deleted(s: &Store, current: u64, path: &[u8], dst: &mut [u8]) -> crate::tree::Result<usize> {
+    use crate::tree::Tree;
+    static HISTORY: spin::Mutex<Tree> = spin::Mutex::new(Tree::new());
+    if s.target != 1 || current < 2 { return Err(b"No previous commit"); }
+    if s.tree.resolve(path).is_ok() { return Err(b"Path still exists"); }
+    let bank = ((current - 1) % 2) as usize;
+    let mut old = HISTORY.lock();
+    let header = read(1, 1 + bank).ok_or(&b"History read error"[..])?;
+    if metadata(1, s.dynamic, &mut old, bank, &header) != Some(current - 1) {
+        return Err(b"History unavailable");
+    }
+    let id = old.resolve(path)?;
+    let node = old.nodes[id];
+    if node.kind != FILE || s.tree.nodes[id].kind != 0 { return Err(b"Not a deleted file"); }
+    let size = node.size as usize;
+    if size > dst.len() { return Err(b"Use offline recovery"); }
+    for (i, chunk) in dst[..size].chunks_mut(512).enumerate() {
+        let block = read(1, extent(id, node) + i).ok_or(&b"History read error"[..])?;
+        chunk.copy_from_slice(&block[..chunk.len()]);
+    }
+    if Sha256::digest(&dst[..size])[..] != node.digest { return Err(b"History digest mismatch"); }
+    Ok(size)
 }
 
 pub fn mount(s: &mut Store) -> Option<u64> {

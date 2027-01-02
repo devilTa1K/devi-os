@@ -237,6 +237,7 @@ fn arg_name(kind: u8, arg: u64) -> &'static [u8; 8] {
         (SESSION, 8) => b"STRICT  ",
         (SESSION, 10) => b"WAN LOCK",
         (SESSION, 11) => b"UNLOCK  ",
+        (SESSION, 12) => b"RECOVER ",
         (SESSION, 9) => b"READALL ",
         (SESSION, 101..=108) => b"HOLD    ",
         (SESSION, 201..=208) => b"RESTORE ",

@@ -7,7 +7,7 @@ pub fn matches(group:usize,kind:u8,arg:u64)->bool {
         2=>matches!(kind,5|6|8|19),
         3=>matches!(kind,2|4|7|10|11|12|13),
         4=>kind==21,
-        5=>kind==20 || (kind==19 && (101..=208).contains(&arg)),
+        5=>kind==20 || (kind==19 && (arg==12 || (101..=208).contains(&arg))),
         _=>false,
     }
 }
@@ -37,5 +37,6 @@ fn category_thread_time_and_bounds(){
     assert!(!q.accepts(21,5,7,119));
     assert!(!q.accepts(21,2,7,122));
     assert!(matches(5,19,102));
+    assert!(matches(5,19,12));
     for bad in ["unknown","alerts 256","all all 64","all 1 0 0 1"] {assert!(Query::parse(bad).is_none());}
 }

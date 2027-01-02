@@ -14,6 +14,7 @@ fn inspect(args:&str)->Result<()> {
         out(b"case hex /file [byte]",WHITE);
         out(b"copy|report|verify /file N",WHITE);
         out(b"case time [events back]",WHITE);
+        out(b"case recover /lost HOME",WHITE);
         return Ok(());
     }
     if action=="time" {
@@ -31,6 +32,28 @@ fn inspect(args:&str)->Result<()> {
         return Err(b"Use absolute shared path");
     }
     let extra=fields.next();
+    if action=="recover" {
+        if !crate::shell::operator_active() {
+            audit::record(audit::SESSION,0,3);
+            return Err(b"Operator required");
+        }
+        let name=extra.ok_or(&b"Need home filename"[..])?.as_bytes();
+        if fields.next().is_some(){return Err(b"Try case help");}
+        #[cfg(not(feature="notes-disk"))]
+        { let _=name; return Err(b"Disk required"); }
+        #[cfg(feature="notes-disk")]
+        return files::inspect_shared(|store,generation| {
+            files::case_create(name,|dst| {
+                let n=crate::volume::deleted(store,generation,path.as_bytes(),dst)?;
+                if !crate::shell::operator_active(){return Err(b"Session expired");}
+                Ok(n)
+            })?;
+            audit::record(audit::SESSION,0,12);
+            out(b"Recovered to home",CYAN);
+            out(&label_num(b"From generation ",generation-1),WHITE);
+            Ok(())
+        }).ok_or(&b"Shared disk offline"[..])?;
+    }
     if fields.next().is_some() || (extra.is_some() && !matches!(action,"hex"|"copy"|"report"|"verify")) {
         return Err(b"Try case help");
     }

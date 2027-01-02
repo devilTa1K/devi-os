@@ -39,6 +39,44 @@ At the shell type `desk`. The dock opens twelve windows. Right-click anywhere fo
 | System → Processes | See live IDs, applications and capability masks. Click Next or First to page. Use `kill ID` in Terminal only for a process you intend to stop. |
 | Web | Sign in as operator, enable `wan on` and use the HTTP test below. The reader displays bounded text and runs no scripts. |
 
+## Digital forensics
+
+The guest and Python companion support DevilTalk 1 MiB shared images only. Each shared commit replaces one of two generations. **Stop writing to the shared disk after a deletion.** The tools look for an absent path and a vacated inode in consecutive generations. A removal can also result from quarantine. Respect the operator's quarantine policy. Never open recovered data as a program.
+
+### Guest
+
+On disposable disks, log in as operator and select `shared` at the shared root. Use a fresh name for this example.
+
+```text
+put gone recovered
+rm gone
+case recover /gone found
+home
+cat found
+```
+
+Recovery verifies the previous metadata and selected SHA-256, creates a new home file and records a RECOVER audit event. Existing names are refused. The source stays unchanged. Use offline recovery above the 8192-byte home limit. The guest's `case time` and SOC Timeline provide separate boot-relative audit context. They cannot establish wall-clock file timestamps.
+
+### Offline case on Windows
+
+Close QEMU. Work with a protected copy of the correct disk. Substitute the V2 filename if your launcher uses it. Python 3.10+ uses only the standard library. The following example assumes the retained generations still show removal of /gone.
+
+```powershell
+$disk = ".\\deviltalk-files.img"
+$case = ".\\dfir-cases\\lab01"
+New-Item -ItemType Directory -Force .\\dfir-cases | Out-Null
+python .\\dfir.py inspect $disk
+python .\\dfir.py acquire $case operator $disk
+python .\\dfir.py recover $case operator /gone
+python .\\dfir.py transfer $case operator analyst
+python .\\dfir.py report $case analyst
+python .\\dfir.py verify $case
+```
+
+Inspect opens the image read-only. It checks labels, committed headers, table structure, extents and payload hashes. A damaged committed bank stops analysis. The JSON lists paths, inodes, byte offsets, lengths, hashes, signature hints and available PNG, GIF or PCAP fields. The timeline compares generations by inode. File signatures are hints and the filesystem supplies no creation or deletion dates.
+
+Acquisition requires a new case directory and saves image.bin. Keep the case private, outside version control and separate from the original. Use one writer. Recovery writes a numbered .bin exhibit, including V2 files up to 32768 bytes. The numbered text report includes metadata, changes and the custody trail through the preceding event. Each numbered JSON event binds the source digest, actor, UTC host time and previous event hash. Save **each printed tip separately**. Verify against the latest trusted tip with `python .\\dfir.py verify $case --tip HASH`. Compare the tip before adding new records. Without an independent tip, a rewritten or truncated history may look valid. Names are self-declared. Transfer changes the recorded custodian only. These files are unencrypted and require host access controls. Interrupted writes can leave incomplete cases. Preserve those files separately and reacquire from the protected image in a fresh directory.
+
 ## Security Operations Center
 
 Boot with `.\run-disk.ps1` for persistent evidence copies and reports. Add `-Network` to attach the emulated adapter. Log in using `login` or `login analyst`, then enter `soc`. Opening the dashboard never enables networking. The operator controls `wan on`. From Workspace use **O** or the leftmost dock icon. An orange SOC badge appears in the top bar for unread updates. Press **Esc** for Terminal, `soc status` for a brief summary or `soc export shift.txt` to save a named report.

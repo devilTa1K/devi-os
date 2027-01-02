@@ -15,12 +15,15 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def parse(image, bank):
+def parse(image, bank, *, dynamic=False):
+    """Validate one committed tree. V2 parsing is opt-in for offline analysis."""
+    used = set()
+    magic = b"DTFS0002" if dynamic else b"DTFS0001"
     header = image[(1+bank)*512:(2+bank)*512]
     if not any(header):
         return None
     generation = int.from_bytes(header[8:16], "little")
-    require(header[:8] == b"DTFS0001" and generation and generation%2 == bank
+    require(header[:8] == magic and generation and generation%2 == bank
             and sha256(header[:480]).digest() == header[480:], "Bad V1 header")
     table = bytearray(image[(3+8*bank)*512:(11+8*bank)*512])
     require(sha256(table).digest() == header[16:48] and not any(table[:64]), "Bad table")
@@ -32,7 +35,16 @@ def parse(image, bank):
         kind, parent, side, length = row[:4]
         name = bytes(row[8:8+length])
         n = int.from_bytes(row[4:6], "little")
-        require(kind in (1,2) and side <= 1 and n<=8192 and not any(row[6:8])
+        start = int.from_bytes(row[6:8], "little")
+        if dynamic:
+            end = start + (n+511)//512
+            require(n <= 32768 and (19 <= start and end <= 2048 if n else start == 0),
+                    "Invalid V2 extent")
+            require(used.isdisjoint(range(start, end)), "Overlapping V2 extents")
+            used.update(range(start, end))
+        else:
+            require(n <= 8192 and start == 0, "Invalid V1 extent")
+        require(kind in (1,2) and side <= 1
                 and re.fullmatch(rb"[a-zA-Z0-9._-]{1,24}",name) and name not in (b".",b"..")
                 and not any(row[8+length:32]) and (parent,name) not in names, "Invalid inode")
         parents[i] = parent
@@ -41,7 +53,7 @@ def parse(image, bank):
             require(not n and not side and not any(row[32:]), "Invalid directory")
             dirs.add(i)
         else:
-            pos = (19+((i-1)*2+side)*16)*512
+            pos = (start if dynamic else 19+((i-1)*2+side)*16)*512
             payload = image[pos:pos+n]
             require(sha256(payload).digest() == row[32:], "Corrupt file")
             data[i] = payload

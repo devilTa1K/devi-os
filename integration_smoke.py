@@ -305,7 +305,18 @@ def network(folder):
                 check(p, "wan on", "WAN locked by policy")
                 check(p, "soc find auth 0", "TIDs 1")
                 check(p, "soc find auth 256", "Bad search filter")
+                check(p, "put gone recovered", "saved to disk")
+                check(p, "case recover /gone found", "Path still exists")
+                check(p, "rm gone", "saved to disk")
+                original = (folder/"files.img").read_bytes()
+                check(p, "case recover /gone found", "Recovered to home")
+                check(p, "case recover /gone found", "Home name already exists")
+                assert original == (folder/"files.img").read_bytes()
+                from dfir import analyze
+                assert analyze(original)[1]["/gone"] == _home_files(homes)["found"] == b"recovered"
+                print("PASS: DFIR verified deleted bytes, preserved shared image and refused overwrite")
                 check(p, "put suspect evidence", "saved to disk")
+                check(p, "case recover /gone lost", "path not found")
                 check(p, "soc hold /suspect", "Quarantined slot 1")
                 check(p, "cat suspect", "path not found")
                 check(p, "soc vault 1", "/suspect")
@@ -351,6 +362,7 @@ def network(folder):
                 check(p, "soc lockdown off", "Operator required")
                 check(p, "soc hold /other", "Operator required")
                 check(p, "soc free 1", "Operator required")
+                check(p, "case recover /second x", "Operator required")
                 check(p, "shield load snap", "Home file missing")
                 check(p, "case verify /other raw", "Home file missing")
                 import struct

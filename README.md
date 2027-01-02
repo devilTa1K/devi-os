@@ -8,6 +8,10 @@ Start with [Windows setup and the QEMU checklist](TESTING.md). For a persistent 
 
 Try the [new desktop walkthrough](TESTING.md#try-the-new-desktop). For optional dynamic storage and networking, run `.\run-disk.ps1 -LargeFiles -Network`. The first conversion preserves V1. Later V1 and V2 writes are independent.
 
+## Phase 5.4 Digital forensics
+
+Use `case recover /lost found` as operator immediately after a shared-file deletion. For an investigation, shut down QEMU and use [the offline DFIR guide](TESTING.md#digital-forensics) to inspect a V1 or V2 image, record custody, recover verified files and generate a report. Only the last two filesystem generations are retained.
+
 ## Phase 5.3 Security Operations Center
 
 Sign in as operator or analyst and run `soc`. From Workspace press **O** or use the cyan icon at the left end of the dock. Review guest traffic, running processes, shared evidence and rule-based alerts. Investigate bursts in Timeline, check your role's Alerts and export a report before restarting. With the labeled notes disk, cases and policies persist across boots. Operators can lock WAN access and quarantine shared files. The [SOC guide](TESTING.md#security-operations-center) covers thresholds, incident handling and offline export to Windows.
