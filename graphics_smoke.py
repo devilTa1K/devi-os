@@ -42,6 +42,12 @@ def pointer(pixels):
         if pos % 3:
             continue
         y, x = divmod(pos // 3, W)
+        # At the right edge the arrow's outer pixels can be off-screen.
+        # Check the full visible shaft plus the remaining interior instead.
+        if (x+5 >= W and y+19 < H and
+                all(pixel(pixels,x,y+j)==0x06101B for j in range(20)) and
+                all(pixel(pixels,x+i,y+7)==0xFFFFFF for i in range(1,W-x))):
+            return x, y
         if (x + 5 < W and y + 12 < H and
                 pixel(pixels, x+1, y+2) == 0x06101B and
                 pixel(pixels, x+2, y+6) == 0xFFFFFF and
@@ -94,13 +100,13 @@ class Desktop:
 
     def move(self, x, y):
         current = pointer(self.wait("pointer", pointer))
-        for _ in range(12):
+        for _ in range(30):
             dx, dy = x-current[0], y-current[1]
             if dx == dy == 0:
                 return
             # Avoid QEMU PS/2 saturation. Measure movement instead of assuming
             # a particular QMP scaling factor or an arbitrary sleep interval.
-            events = [{"type": "rel", "data": {"axis": axis, "value": max(-100, min(100, delta))}}
+            events = [{"type": "rel", "data": {"axis": axis, "value": max(-60, min(60, delta))}}
                       for axis, delta in (("x", dx), ("y", dy)) if delta]
             request(self.proc, "input-send-event", events=events)
             frame = self.wait("pointer motion", lambda f: pointer(f) not in (current, None))
