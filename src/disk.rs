@@ -65,17 +65,29 @@ fn transfer(lba: u8, sector: &mut [u8; 512], write: bool) -> Option<()> {
 pub(super) fn pio(target: u8, lba: usize, sector: &mut [u8; 512], write: bool) -> Option<()> {
     if lba >= 2048 || (write && lba == 0) { return None; }
     if target > 3 || (target == 0 && lba > 2 && (!(8..536).contains(&lba) || !ONLINE.load(Ordering::Relaxed))) { return None; }
+    if target != 0 && crate::native_fat::active() { return None; }
+    ata(target, if target == 3 { 2048 + lba } else { lba }, sector, write)
+}
+
+// Dedicated recovery boot. No write path to the source or the output label.
+pub(super) fn evidence(output: bool, lba: usize, sector: &mut [u8;512], write: bool) -> Option<()> {
+    if !crate::native_fat::active() || lba >= 1<<28 || (write && (!output || lba == 0)) {
+        return None;
+    }
+    ata(if output {2} else {1}, lba, sector, write)
+}
+
+fn ata(target:u8,lba:usize,sector:&mut [u8;512],write:bool)->Option<()> {
     let files = target != 0;
-    let lba = if target == 3 { 2048 + lba } else { lba };
     let (base, alt) = if files { (0x170, 0x376) } else { (0x1f0, 0x3f6) };
     put(alt, 2); // polling, no IRQ
-    put(base + 6, if target == 1 { 0xe0 } else { 0xf0 });
+    put(base + 6, (if target == 1 { 0xe0 } else { 0xf0 }) | ((lba>>24) as u8 & 15));
     settle(alt);
     wait(alt, false)?;
     put(base + 2, 1);
     put(base + 3, lba as u8);
     put(base + 4, (lba >> 8) as u8);
-    put(base + 5, 0);
+    put(base + 5, (lba >> 16) as u8);
     put(base + 7, if write { 0x30 } else { 0x20 });
     settle(alt);
     wait(alt, true)?;

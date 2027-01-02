@@ -24,6 +24,8 @@ static STORES: [spin::Mutex<Store>; 3] = [const { spin::Mutex::new(empty()) }; 3
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 
 pub fn mount() {
+    #[cfg(feature = "notes-disk")]
+    if crate::native_fat::active() { return; }
     for (index, volume) in STORES.iter().enumerate() {
         let mut s = volume.lock();
         s.target = index as u8 + 1;

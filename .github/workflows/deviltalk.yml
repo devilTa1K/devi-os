@@ -111,8 +111,11 @@ jobs:
       - name: Install QEMU
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-x86
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 dosfstools mtools
+      - name: Test standalone native FAT32 recovery
+        run: python3 -u native_smoke.py
       - name: Test external UDP and HTTP over QEMU NAT
+        if: ${{ !cancelled() }}
         run: python3 -u integration_smoke.py --network-ci
       - name: Test file volume
         if: ${{ !cancelled() }}

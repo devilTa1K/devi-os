@@ -35,13 +35,24 @@ pub fn clear(){
     BUSY.store(false,Relaxed);
     *DESK.lock()=Desk::new();
 }
+fn native()->bool {
+    #[cfg(feature="notes-disk")]
+    {crate::native_fat::active()}
+    #[cfg(not(feature="notes-disk"))]
+    {false}
+}
 struct Desk {
+    #[cfg(feature="notes-disk")]
+    fat:crate::native_fat::Recovery,
     text:String, incoming:String, tag:String, since:u64, host:bool,
     path:String, generation:u64, restored:String, confirm:usize, until:u64,
 }
 impl Desk {
     const fn new()->Self {
-        Self{text:String::new(),incoming:String::new(),tag:String::new(),since:0,host:false,
+        Self{
+            #[cfg(feature="notes-disk")]
+            fat:crate::native_fat::Recovery::new(),
+            text:String::new(),incoming:String::new(),tag:String::new(),since:0,host:false,
              path:String::new(),generation:0,restored:String::new(),confirm:99,until:0}
     }
 
@@ -130,6 +141,12 @@ impl Desk {
             return Ok(());
         }
         self.confirm=99;
+        #[cfg(feature="notes-disk")]
+        if native(){
+            self.text=self.fat.action(b)?;
+            BUSY.store(self.fat.running(),Relaxed);
+            return Ok(());
+        }
         if b==0 || (!self.host && matches!(b,4|6|8)) {return self.local(b);}
         self.send(b" SPNRAVTH"[b])
     }
@@ -141,6 +158,12 @@ pub fn poll()->bool {
     if !BUSY.load(Relaxed){return false;}
     if !shell::signed_in(){clear();return true;}
     let mut d=DESK.lock();
+    #[cfg(feature="notes-disk")]
+    if native() {
+        d.text=d.fat.advance().unwrap_or_else(|e|String::from(ascii(e)));
+        BUSY.store(d.fat.running(),Relaxed);
+        return true;
+    }
     for _ in 0..768 {
         // SAFETY: read only bytes reported available on the configured COM2.
         let b=unsafe{
@@ -167,9 +190,20 @@ pub fn poll()->bool {
 }
 
 pub fn click(u:i32,v:i32)->bool {
-    if !(24..914).contains(&u) || (u-24)%178>=168 || BUSY.load(Relaxed){return false;}
+    if !(24..914).contains(&u) || (u-24)%178>=168{return false;}
     let row=match v {426..=465=>0,482..=521=>1,_=>return false};
     let b=row*5+((u-24)/178) as usize;
+    #[cfg(feature="notes-disk")]
+    if native() && b==9 {
+        let mut d=DESK.lock();
+        if d.fat.running(){
+            d.fat.cancel();
+            BUSY.store(false,Relaxed);
+            d.text=String::from("Stopped. No new receipt published.");
+        }
+        return false;
+    }
+    if BUSY.load(Relaxed){return false;}
     if b==9{return true;}
     let mut desk=DESK.lock();
     if let Err(err)=desk.action(b){desk.text=String::from(ascii(err));desk.confirm=99;}
@@ -180,18 +214,22 @@ pub fn draw(c:&mut Canvas,x:i32,y:i32){
     let d=DESK.lock();
     let busy=BUSY.load(Relaxed);
     c.text(x+28,y+111,b"FORENSICS   /   RECOVERY WORKBENCH",CYAN);
-    let label:&[u8]=if busy{b"BUSY"}else if ONLINE.load(Relaxed){b"HOST LINK"}else{b"LOCAL"};
+    let label:&[u8]=if busy{b"BUSY"}else if native(){b"NATIVE FAT32"}else if ONLINE.load(Relaxed){b"HOST LINK"}else{b"LOCAL"};
     c.text(x+769,y+111,label,DIM);
     c.round(x+24,y+147,890,255,10,CARD);
     c.fill(x+24,y+166,4,216,if busy{WARN}else{CYAN});
-    let body=if d.text.is_empty(){
+    let body=if native() && d.text.is_empty(){
+        "FAT32   /   Native recovery|Select FAT32 scan to inspect deleted root entries.|Source   /   raw partition snapshot, read only|Output   /   one verified exhibit per session||No host worker required. Contiguous files only."
+    }else if d.text.is_empty(){
         "Select an evidence source|Guest scan   /   Find a file removed in the latest shared commit.|Host scan    /   Inspect the image selected at launch.|Evidence     /   Browse live files, hex, SHA-256 and PCAP details.||Use Timeline for audit events and Alerts for triage."
     }else{d.text.as_str()};
     for (i,s) in body.split('|').take(7).enumerate(){
         c.text(x+46,y+165+i as i32*33,&s.as_bytes()[..s.len().min(83)],
                match i {0=>CYAN,1|4|6=>DIM,_=>TEXT});
     }
-    for (i,name) in ["Guest scan","Host scan","Previous","Next","Recover","Image disk","Verify","Transfer","Case report","Evidence"].iter().enumerate(){
+    let names=if native(){["FAT32 scan","","Previous","Next","Recover","","Verify","","","Stop"]}else{["Guest scan","Host scan","Previous","Next","Recover","Image disk","Verify","Transfer","Case report","Evidence"]};
+    for (i,name) in names.iter().enumerate(){
+        if name.is_empty(){continue;}
         let u=x+24+178*(i%5) as i32;
         let v=y+426+56*(i/5) as i32;
         let confirm=i==d.confirm && ticks()<=d.until;

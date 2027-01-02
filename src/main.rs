@@ -47,6 +47,8 @@ mod ops;
 mod filters;
 mod soc;
 mod dfir;
+#[cfg(feature = "notes-disk")]
+mod native_fat;
 mod evidence;
 mod forensics;
 mod rtl;
@@ -300,6 +302,8 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
     fs::init();
     #[cfg(feature = "notes-disk")]
     services::mount();
+    #[cfg(feature = "notes-disk")]
+    native_fat::init();
     files::mount();
 
     video::prepare(&mut mapper, &mut frame_allocator, nx);

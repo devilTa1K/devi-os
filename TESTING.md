@@ -77,6 +77,29 @@ Inspect opens the image read-only. It checks labels, committed headers, table st
 
 Acquisition requires a new case directory and saves image.bin. Keep the case private, outside version control and separate from the original. Use one writer. Recovery writes a numbered .bin exhibit, including V2 files up to 32768 bytes. The numbered text report includes metadata, changes and the custody trail through the preceding event. Each numbered JSON event binds the source digest, actor, UTC host time and previous event hash. Save **each printed tip separately**. Verify against the latest trusted tip with `python .\\dfir.py verify $case --tip HASH`. Compare the tip before adding new records. Without an independent tip, a rewritten or truncated history may look valid. Names are self-declared. Transfer changes the recorded custodian only. These files are unencrypted and require host access controls. Interrupted writes can leave incomplete cases. Preserve those files separately and reacquire from the protected image in a fresh directory.
 
+## Standalone FAT32 recovery
+
+Use an authorized offline copy of a raw FAT32 partition beginning at byte zero. The separate launcher starts QEMU without networking or COM2. It attaches disposable notes, a snapshot overlay over the source, and an empty output disk. Your usual shared and home disks stay detached. The native mode disables normal guest filesystem mounts and the guest IDE driver rejects writes to the source. Use a trusted copy outside build and log directories.
+
+```powershell
+.\\run-native.ps1 -Source .\\partition.img
+```
+
+1. Sign in as operator and enter `dfir`. Check for **NATIVE FAT32**.
+2. Select **FAT32 scan** and browse deleted root entries with Previous or Next. The first short-name character is lost. Names are hints.
+3. Select **Recover** twice within five seconds. The guest checks cluster availability, copies in batches and verifies SHA-256 by rereading the output. **Stop** interrupts the current job. Wait for **Output verified** before exiting. **Verify** repeats the readback for the same selected entry.
+4. Close QEMU. The launcher exports a verified `exhibit.bin` under the new `dfir-cases/native-...` session folder. Keep the raw output and console hash with the evidence. Each boot supports one completed exhibit. A second export never replaces an existing file.
+
+To check and unpack a saved receipt again, choose a fresh output path.
+
+```powershell
+.\\export-native.ps1 -Disk .\\output.img -Output .\\checked.bin
+```
+
+The native scanner supports 512-byte sectors, a FAT32 root chain of at most 512 sectors, up to 256 nonempty deleted short entries, and partition images up to 128 GiB. Recovery assumes contiguous clusters. A matching hash confirms the copy, not the original order or historical identity of the bytes. Reallocated clusters or differing FAT mirrors abort extraction. Cancelled runs may leave partial bytes on the output disk without a completed receipt. Keep all unencrypted session files private. Allow space for the output disk (up to 4 GiB plus two sectors) and the exported file. Guest login expiration interrupts long copies.
+
+Use the [host-assisted workbench](#graphical-dfir) for nested directories, mapped fragments, NTFS, ext4, partition tables and encrypted volumes.
+
 ## Graphical DFIR
 
 Log in as operator, type `dfir` or open SOC tab 8. Select **Guest scan** to find the file removed in the latest shared commit. Click **Recover** twice within five seconds. A new verified copy appears in operator home. Verify and Case report compare that copy with the previous generation. The guest home file limit remains 8192 bytes. Use Evidence for live shared metadata, SHA-256, hex, PCAP and copying. Use Timeline for audit events and E for a SOC report.
