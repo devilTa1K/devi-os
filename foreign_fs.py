@@ -1,5 +1,6 @@
 """Bounded, read-only recovery from raw filesystem images. No mounting or replay."""
 from hashlib import sha256
+from bisect import bisect_right
 from zlib import crc32
 from upgrade_files import require
 
@@ -37,7 +38,7 @@ class Candidates(dict):
                                     offset=offset, sha256=sha256(data).hexdigest()))
 
 
-def fat32(buf, results):
+def fat32(buf, results, fragments=None):
     sector, per = number(buf,11,2), buf[13]
     reserved, copies, length = number(buf,14,2), buf[16], number(buf,36)
     total = number(buf,32)
@@ -86,9 +87,23 @@ def fat32(buf, results):
                 if row[0] != 229 or not 0 < size <= MAX_FILE:
                     continue
                 last = start + count(size,unit)
-                if not 2 <= start < last <= end:
+                if not 2 <= start < end:
                     continue
-                if any(fat(c) for c in range(start,last)):
+                if fragments and fragments[0] == f"fat-{off}":
+                    _, runs, expected = fragments
+                    require(runs and runs[0][0] == start and sum(n for _,n in runs) == last-start,
+                            "Wrong starting cluster or fragment length")
+                    clusters = []
+                    for c,n in runs:
+                        require(2 <= c and 0 < n and c+n <= end, "Bad FAT fragment")
+                        clusters.extend(range(c,c+n))
+                    require(len(set(clusters)) == len(clusters) and not any(fat(c) for c in clusters),
+                            "Repeated or allocated cluster")
+                    data = b"".join(buf[pos(c):pos(c+n)] for c,n in runs)[:size]
+                    require(sha256(data).hexdigest() == expected.lower(), "Fragment digest mismatch")
+                    results.add(f"fat-{off}",None,data,"supplied free runs, expected SHA-256 matched")
+                    continue
+                if last > end or any(fat(c) for c in range(start,last)):
                     continue
                 hint = b"?" + row[1:8].rstrip() + b"." + row[8:11].rstrip()
                 results.add(f"fat-{off}",hint.decode("cp437"),buf[pos(start):pos(start)+size],
@@ -124,7 +139,29 @@ def nt_record(raw, sector):
     raise ValueError("Missing attribute terminator")
 
 
-def stream(buf, attr, unit, available=None):
+class Runs:
+    """Read NTFS runs in logical order without loading an entire MFT."""
+    def __init__(self, buf, spans, size):
+        self.buf, self.spans, self.size = buf, spans, size
+
+    def __len__(self):
+        return self.size
+
+    def __getitem__(self, key):
+        start, end, _ = key.indices(self.size)
+        data = bytearray()
+        i = bisect_right(self.spans,(start, float("inf")))-1
+        while start < end:
+            logical, physical, length = self.spans[i]
+            take = min(length-(start-logical),end-start)
+            offset = physical + start-logical
+            data.extend(self.buf[offset:offset+take])
+            start += take
+            i += 1
+        return bytes(data)
+
+
+def stream(buf, attr, unit, available=None, *, lazy=False):
     require(not number(attr,12,2), "Encoded NTFS attribute")
     if not attr[8]:
         start, size = number(attr,20,2), number(attr,16)
@@ -132,9 +169,9 @@ def stream(buf, attr, unit, available=None):
         return attr[start:start+size]
     require(attr[8] == 1 and not number(attr,16,8), "Unsupported NTFS extent")
     pos, size = number(attr,32,2), number(attr,48,8)
-    require(64 <= pos < len(attr) and 0 < size <= MAX_FILE and number(attr,56,8) == size,
+    require(64 <= pos < len(attr) and 0 < size <= (len(buf) if lazy else MAX_FILE) and number(attr,56,8) == size,
             "Unsupported NTFS stream")
-    data, lcn, seen = bytearray(), 0, set()
+    spans, lcn, allocated = [], 0, 0
     while pos < len(attr) and attr[pos]:
         width, delta = attr[pos]&15, attr[pos]>>4
         pos += 1
@@ -145,14 +182,20 @@ def stream(buf, attr, unit, available=None):
         lcn += int.from_bytes(attr[pos:pos+delta],"little",signed=True)
         pos += delta
         require(length and lcn > 0 and (lcn+length)*unit <= len(buf)
-                and len(data)+length*unit <= MAX_FILE, "NTFS run out of bounds")
-        for c in range(lcn,lcn+length):
-            require(c not in seen and (available is None or not bit(available,c)), "Reused cluster")
-            seen.add(c)
-        data.extend(buf[lcn*unit:(lcn+length)*unit])
-    require(pos < len(attr) and len(seen) == number(attr,24,8)+1 and len(data) >= size,
+                and allocated+length*unit <= (len(buf) if lazy else MAX_FILE),
+                "NTFS run out of bounds")
+        if available is not None:
+            require(not any(bit(available,c) for c in range(lcn,lcn+length)), "Reused cluster")
+        spans.append((allocated,lcn*unit,length*unit))
+        allocated += length*unit
+    require(pos < len(attr) and allocated == (number(attr,24,8)+1)*unit and allocated >= size,
             "Incomplete NTFS runlist")
-    return bytes(data[:size])
+    end = 0
+    for _,offset,length in sorted(spans,key=lambda span:span[1]):
+        require(offset >= end, "Overlapping NTFS runs")
+        end = offset+length
+    result = Runs(buf,spans,size)
+    return result if lazy else result[:]
 
 
 def ntfs(buf, results):
@@ -166,16 +209,18 @@ def ntfs(buf, results):
     base = number(buf,48,8)*unit
     master = nt_record(buf[base:base+size],sector)
     require(128 in master and 176 in master and 32 not in master, "Unsupported MFT")
-    mft = stream(buf,master[128],unit)
-    used = stream(buf,master[176],unit)
+    mft = stream(buf,master[128],unit,lazy=True)
+    used = stream(buf,master[176],unit,lazy=True)
     bitmap = nt_record(mft[6*size:7*size],sector)
     require(128 in bitmap and bit(used,6) and bit(used,0), "Missing NTFS bitmap")
-    clusters = stream(buf,bitmap[128],unit)
+    clusters = stream(buf,bitmap[128],unit,lazy=True)
     require(len(used)*8 >= len(mft)//size and len(clusters)*8 >= number(buf,40,8)//per,
             "Short NTFS bitmap")
     for i in range(16,len(mft)//size):
+        if bit(used,i):
+            continue
         raw = mft[i*size:(i+1)*size]
-        if bit(used,i) or raw[:4] != b"FILE" or number(raw,22,2) or number(raw,32,8):
+        if raw[:4] != b"FILE" or number(raw,22,2) or number(raw,32,8):
             continue
         try:
             attrs = nt_record(raw,sector)
@@ -214,6 +259,37 @@ def png_length(buf, start, unit, free):
     return 0
 
 
+def extent_blocks(root, buf, unit, free, needed):
+    """Walk the retained ext4 index. Only accept complete, disjoint free runs."""
+    metadata, blocks = set(), []
+
+    def walk(node, depth):
+        entries = number(node,2,2)
+        require(number(node,0,2) == 0xf30a and number(node,6,2) == depth
+                and 0 < entries <= (len(node)-12)//12, "Invalid extent header")
+        for i in range(entries):
+            pos = 12+i*12
+            require(number(node,pos) == len(blocks), "Hole or duplicate logical block")
+            if depth:
+                child = number(node,pos+4)
+                require(not number(node,pos+8,2) and child not in metadata
+                        and len(metadata) < 1024 and free(child), "Invalid extent index")
+                metadata.add(child)
+                walk(buf[child*unit:(child+1)*unit],depth-1)
+            else:
+                run, start = number(node,pos+4,2), number(node,pos+8)
+                require(not number(node,pos+6,2) and 1 <= run <= 32768
+                        and len(blocks)+run <= needed, "Bad extent length")
+                blocks.extend(range(start,start+run))
+
+    depth = number(root,6,2)
+    require(depth <= 5, "Excessive tree depth")
+    walk(root,depth)
+    require(len(blocks) == needed == len(set(blocks)) and metadata.isdisjoint(blocks)
+            and all(free(b) for b in blocks), "Incomplete or reused extents")
+    return blocks
+
+
 def ext4(buf, results):
     sb = buf[1024:2048]
     log, incompat = number(sb,24), number(sb,96)
@@ -223,12 +299,12 @@ def ext4(buf, results):
     first, per, ipg = number(sb,20), number(sb,32), number(sb,40)
     total, nodes, size = number(sb,4), number(sb,0), number(sb,88,2)
     desc = number(sb,254,2) if incompat&128 else 32
-    require(total*unit == len(buf) and first == int(unit == 1024)
+    require(total*unit <= len(buf) < (total+1)*unit and first == int(unit == 1024)
             and 1 <= per <= 8*unit and 1 <= ipg <= 8*unit
             and size in (128,256,512,1024) and desc in (32,64)
             and not number(sb,336) and 0 < nodes <= len(buf)//size, "Bad ext4 geometry")
     groups = count(total-first,per)
-    require(groups <= 4096 and groups == count(nodes,ipg), "Bad ext4 group count")
+    require(groups <= 131072 and groups == count(nodes,ipg), "Bad ext4 group count")
     tables = []
     for g in range(groups):
         pos = (first+1)*unit+g*desc
@@ -258,22 +334,12 @@ def ext4(buf, results):
                 or not attrs&0x80000 or attrs&(0x800|0x10000000|4)
                 or number(row,108) or not 0 < length <= MAX_FILE):
             continue
-        entries = number(row,42,2)
-        if number(row,40,2) != 0xf30a or number(row,46,2) or not 1 <= entries <= 4:
+        try:
+            blocks = extent_blocks(row[40:100],buf,unit,free,count(length,unit))
+        except ValueError:
             continue
-        blocks = []
-        for n in range(entries):
-            off = 52+n*12
-            run, start = number(row,off+4,2), number(row,off+8)
-            if (number(row,off) != len(blocks) or number(row,off+6,2)
-                    or not 1 <= run <= 32768 or len(blocks)+run > count(length,unit)):
-                break
-            blocks.extend(range(start,start+run))
-        else:
-            if (len(blocks) == count(length,unit) == len(set(blocks))
-                    and all(free(b) for b in blocks)):
-                data = b"".join(buf[b*unit:(b+1)*unit] for b in blocks)[:length]
-                results.add(f"inode-{i+1}",None,data,"free ext4 inode and free extents")
+        data = b"".join(buf[b*unit:(b+1)*unit] for b in blocks)[:length]
+        results.add(f"inode-{i+1}",None,data,"free ext4 inode and free extents")
     # Metadata may have been cleared on unlink. Never join noncontiguous fragments.
     for b in range(first,total):
         off = b*unit
@@ -283,8 +349,8 @@ def ext4(buf, results):
                 results.add(f"png-{off}",None,buf[off:off+length],"free blocks, PNG chunk CRCs",off)
 
 
-def scan(buf):
-    require(2048 <= len(buf) <= LIMIT, "Expected raw partition up to 256 MiB")
+def scan(buf, *, large=False, fragments=None):
+    require(2048 <= len(buf) and (large or len(buf) <= LIMIT), "Expected raw partition up to 256 MiB")
     found = Candidates()
     if buf[3:11] == b"NTFS    " and buf[510:512] == b"\x55\xaa":
         label, reader = "NTFS", ntfs
@@ -294,5 +360,10 @@ def scan(buf):
         label, reader = "ext4", ext4
     else:
         raise ValueError("Unknown raw filesystem")
-    reader(buf,found)
+    if fragments:
+        require(label == "FAT32", "Explicit cluster maps require FAT32")
+        fat32(buf,found,fragments)
+        require(fragments[0] in found, "Fragment target not found")
+    else:
+        reader(buf,found)
     return label, found

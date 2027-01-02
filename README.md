@@ -8,6 +8,10 @@ Start with [Windows setup and the QEMU checklist](TESTING.md). For a persistent 
 
 Try the [new desktop walkthrough](TESTING.md#try-the-new-desktop). For optional dynamic storage and networking, run `.\run-disk.ps1 -LargeFiles -Network`. The first conversion preserves V1. Later V1 and V2 writes are independent.
 
+## Phase 5.6 Whole-drive analysis
+
+Use `python drive.py disk.img --layout` to inventory GPT or MBR partitions. The [whole-drive guide](TESTING.md#whole-drive-analysis) covers verified imaging, Linux read-only devices, credentialed LUKS and BitLocker access, and recovery of fragmented files.
+
 ## Phase 5.5 Offline filesystem recovery
 
 Use `python dfir.py inspect partition.img` on a raw FAT32, NTFS or ext4 partition copy. [Recovery limits and commands](TESTING.md#offline-partition-recovery) cover candidate selection, evidence extraction and report verification.

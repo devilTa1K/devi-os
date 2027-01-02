@@ -77,6 +77,45 @@ Inspect opens the image read-only. It checks labels, committed headers, table st
 
 Acquisition requires a new case directory and saves image.bin. Keep the case private, outside version control and separate from the original. Use one writer. Recovery writes a numbered .bin exhibit, including V2 files up to 32768 bytes. The numbered text report includes metadata, changes and the custody trail through the preceding event. Each numbered JSON event binds the source digest, actor, UTC host time and previous event hash. Save **each printed tip separately**. Verify against the latest trusted tip with `python .\\dfir.py verify $case --tip HASH`. Compare the tip before adding new records. Without an independent tip, a rewritten or truncated history may look valid. Names are self-declared. Transfer changes the recorded custodian only. These files are unencrypted and require host access controls. Interrupted writes can leave incomplete cases. Preserve those files separately and reacquire from the protected image in a fresh directory.
 
+## Whole-drive analysis
+
+Phase 5.6 adds a separate Python 3.10+ host command. Work only on authorized, offline sources. Use a write blocker and a separate protected destination. The reader never mounts a filesystem. A live or failing drive needs specialist acquisition. This command aborts on read errors and can leave an incomplete output. Preserve that partial file separately. Never redirect shell output onto evidence.
+
+### Images on Windows and Linux
+
+```powershell
+python .\\drive.py disk.img --layout
+python .\\drive.py disk.img
+python .\\drive.py disk.img --partition 2
+python .\\drive.py disk.img --partition 2 --recover mft-64 --output exhibit.bin
+```
+
+Substitute a listed partition number and candidate ID. Use `--sector 4096` for a 4Kn image (default 512). Use `--raw` for a single volume without a partition table. GPT requires matching primary and backup arrays and valid CRCs. MBR supports extended partitions. Layout mode lists partitions without searching for deleted files. A full run hashes all bytes, including gaps, then scans supported partitions. Check every partition status for locked or unsupported volumes. Use `--expected HEX` with a separately saved whole-source SHA-256 on subsequent runs. Recovery rechecks the disk digest before creating a new file. Candidate offsets are relative to the filesystem, including inside unlocked volumes.
+
+Drive analysis reads bounded pages and does not impose the earlier 256 MiB image limit. It retains the 32 MiB per-file, 4096 candidate and 256 MiB combined candidate limits per partition. Filesystem feature restrictions still apply. JSON output includes hashes and candidate details. Store it securely. This command does not append to the Phase 5.4 custody ledger. For compatible small raw partitions you can still use `dfir.py` to manage a case.
+
+### Linux block devices and encrypted volumes
+
+Use a trusted Linux environment with util-linux and cryptsetup. Run with appropriate device permissions. Choose a source already marked read-only by Linux. Check the device, size and destination first. The examples use placeholders. The tool rejects writable block devices and never changes the input's write setting.
+
+```bash
+lsblk -o NAME,SIZE,RO,TYPE,MOUNTPOINTS
+python3 drive.py /dev/DEVICE --layout --image /evidence/new.img
+python3 drive.py /evidence/new.img --partition 2 --unlock luks
+python3 drive.py /evidence/new.img --partition 2 --unlock luks --recover inode-12 --output /evidence/item.bin
+python3 drive.py bitlocker.img --raw --unlock bitlk
+```
+
+Acquisition copies the entire source and checks the output digest. Unlock is opt-in and requires an authorized credential. The tool attaches only the specified range to a read-only loop device, asks cryptsetup for a read-only mapping, checks it, scans and closes both devices on normal completion or handled errors. Enter the passphrase or supported recovery password at the terminal prompt. For LUKS, an owner-only key file can be supplied via `--key-file PATH`. Keep credentials out of reports. Protect extracted plaintext. After a forced interruption, check for leftover mappings and loop devices. Linux CI covers a LUKS2 fixture. BitLocker handling has a simulated command and cleanup test only. Other layers such as LVM or RAID require separate preparation.
+
+### Fragmented files
+
+- NTFS follows retained data runs in logical order, including backward physical jumps. It checks the volume bitmap and rejects overlapping or reused clusters. Split attribute lists remain unsupported.
+- ext4 follows retained extent indexes up to five levels with bounded traversal. It requires free metadata and payload blocks, no holes and a complete mapping. Cleared mappings cannot be reconstructed this way.
+- FAT32 can lose the cluster order after deletion. With an independently recorded run map and original SHA-256, add `--fat-runs 3:1,6:1 --file-hash HEX` to a FAT32 recovery command. Each pair is a starting cluster and count in logical order. A mismatch, duplicate or allocated cluster stops extraction. Without a map the earlier contiguous assumption still applies. The tool does not guess missing fragment order.
+
+Run `python -m unittest discover -v` for platform-independent tests. Linux CI also uses a newly created GPT disk, a read-only loop device and a disposable LUKS2 partition for end-to-end recovery.
+
 ## Offline partition recovery
 
 Phase 5.5 adds Python 3.10+ readers for single raw partitions up to 256 MiB. Use an authorized, unmounted, protected image copy starting at filesystem byte zero. Whole partitioned disks, physical devices, encrypted volumes and journal replay are outside this reader's scope. Source images are opened read-only. The tool loads the partition into memory and never mounts it. It limits individual candidates to 32 MiB, with up to 4096 candidates and 256 MiB total. Use a fresh case directory. Keep copies private.
@@ -100,8 +139,8 @@ Save each tip outside the case. See [custody limitations](#digital-forensics). T
 | Reader | Recovery scope |
 |---|---|
 | FAT32 | Deleted short entries in reachable directories. First name byte is lost. Requires free clusters and assumes contiguous storage. Fragmented files can produce incorrect bytes. |
-| NTFS | Free MFT records with resident data or supported uncompressed, non-sparse unnamed runs on free clusters. Requires supported record fixups and single-stream MFT metadata up to 32 MiB. No split attribute lists or alternate streams. |
-| ext4 | Free deleted inodes retaining up to four inline initialized extents. Also searches free blocks for aligned contiguous PNGs with intact chunk CRCs. Filenames and deletion times are unavailable. The same bytes can appear under both inode and PNG IDs. |
+| NTFS | Free MFT records with resident data or supported uncompressed, non-sparse unnamed runs on free clusters. Requires supported record fixups and single-stream MFT metadata. No split attribute lists or alternate streams. |
+| ext4 | Free deleted inodes retaining supported initialized extent trees. Also searches free blocks for aligned contiguous PNGs with intact chunk CRCs. Filenames and deletion times are unavailable. The same bytes can appear under both inode and PNG IDs. |
 
 Overwriting, TRIM, stale metadata, uninitialized groups and unsupported layouts can leave no usable candidates. These readers check selected structures and allocation information. They do not verify every filesystem checksum or repair damaged volumes. No results cannot establish that nothing was deleted.
 

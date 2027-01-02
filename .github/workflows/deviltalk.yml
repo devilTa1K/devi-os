@@ -17,6 +17,10 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends dosfstools mtools e2fsprogs ntfs-3g
           python3 -u filesystem_smoke.py
+      - name: Test whole disk acquisition and read-only LUKS2 recovery
+        run: |
+          sudo apt-get install -y --no-install-recommends cryptsetup-bin fdisk
+          sudo python3 -u drive_smoke.py
   build:
     runs-on: windows-2022
     timeout-minutes: 30
