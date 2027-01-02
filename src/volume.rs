@@ -54,6 +54,29 @@ fn load(s: &mut Store, bank: usize, header: &Sector) -> Option<u64> {
     Some(gen)
 }
 
+// One unlink per commit. Retain only a path whose prior inode is now vacant.
+pub fn removed(s: &Store, current: u64) -> crate::tree::Result<alloc::string::String> {
+    use crate::tree::Tree;
+    static PREVIOUS: spin::Mutex<Tree> = spin::Mutex::new(Tree::new());
+    if s.target != 1 || current < 2 { return Err(b"No previous shared commit"); }
+    let bank = ((current-1)%2) as usize;
+    let mut old = PREVIOUS.lock();
+    let header = read(1,1+bank).ok_or(&b"History read error"[..])?;
+    if metadata(1,s.dynamic,&mut old,bank,&header) != Some(current-1) {
+        return Err(b"History unavailable");
+    }
+    for id in 1..N {
+        if old.nodes[id].kind == FILE && s.tree.nodes[id].kind == 0 {
+            let mut path = [0;N*25];
+            let n = crate::changes::path(&old,id,&mut path);
+            if s.tree.resolve(&path[..n]).is_err() {
+                return Ok(alloc::string::String::from(core::str::from_utf8(&path[..n]).unwrap()));
+            }
+        }
+    }
+    Err(b"No file removed in the last shared commit")
+}
+
 // Only read the shared device. Keep the historical table off the kernel stack.
 pub fn deleted(s: &Store, current: u64, path: &[u8], dst: &mut [u8]) -> crate::tree::Result<usize> {
     use crate::tree::Tree;

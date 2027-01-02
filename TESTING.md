@@ -77,6 +77,25 @@ Inspect opens the image read-only. It checks labels, committed headers, table st
 
 Acquisition requires a new case directory and saves image.bin. Keep the case private, outside version control and separate from the original. Use one writer. Recovery writes a numbered .bin exhibit, including V2 files up to 32768 bytes. The numbered text report includes metadata, changes and the custody trail through the preceding event. Each numbered JSON event binds the source digest, actor, UTC host time and previous event hash. Save **each printed tip separately**. Verify against the latest trusted tip with `python .\\dfir.py verify $case --tip HASH`. Compare the tip before adding new records. Without an independent tip, a rewritten or truncated history may look valid. Names are self-declared. Transfer changes the recorded custodian only. These files are unencrypted and require host access controls. Interrupted writes can leave incomplete cases. Preserve those files separately and reacquire from the protected image in a fresh directory.
 
+## Graphical DFIR
+
+Log in as operator, type `dfir` or open SOC tab 8. Select **Guest scan** to find the file removed in the latest shared commit. Click **Recover** twice within five seconds. A new verified copy appears in operator home. Verify and Case report compare that copy with the previous generation. The guest home file limit remains 8192 bytes. Use Evidence for live shared metadata, SHA-256, hex, PCAP and copying. Use Timeline for audit events and E for a SOC report.
+
+### External evidence
+
+Close other writers. Use a dedicated offline image outside the guest's working disks, serial log and output directory. Select only an authorized source. The following examples are alternative launches.
+
+```powershell
+.\\run-disk.ps1 -Dfir .\\partition.img -DfirRaw
+.\\run-disk.ps1 -Dfir .\\whole-disk.img
+```
+
+**Host scan** inventories the one source selected at launch. DTFS images are detected automatically. Use Previous and Next, then Recover twice. Image disk twice creates a full verified copy. Verify rechecks the source, outputs and ledger. Case report writes a JSON inventory and history. Transfer twice changes custody to the other signed-in role. Sign in as that role and use Host scan to reopen the existing inventory. Analysts may review, verify, report and transfer back. Only operators can recover or image. Host actions continue if a guest session expires. Check the output folder before repeating a request.
+
+The native Rust desktop talks to a Python 3.10+ host worker over a dedicated QEMU COM2 stream. Guest requests carry a role and a fixed action, never a host path or credential. Use a trusted guest. Guest roles are advisory on the host. The launcher prints a new private folder under dfir-cases and the updated custody tip after each action. Retain those tips separately. Workbench custody lives for the QEMU session. Its numbered JSON events, inventory and outputs remain on disk after exit. Host outputs are unencrypted. They are separate from dfir.py case directories. Host scans can take a long time. Large drive candidates are hashed and recovered in chunks with a verified staging file and no overwrite. Use a destination filesystem supporting hard links.
+
+On Linux, use `python3 dfir_bridge.py SOURCE [options] --launch QEMU_ARGUMENTS` in place of the QEMU executable. Supply the usual QEMU arguments including COM1 logging, leaving COM2 and standard I/O free. Select a single volume with `--raw` or `--partition N` and use `--unlock luks` or `--unlock bitlk` as appropriate. Respond to credential prompts on the host. Read-only physical devices, sector sizes and encrypted volumes follow the [drive rules](#whole-drive-analysis). The desktop does not contain native host filesystem or decryption drivers. Use drive.py for manually supplied FAT fragment maps.
+
 ## Whole-drive analysis
 
 Phase 5.6 adds a separate Python 3.10+ host command. Work only on authorized, offline sources. Use a write blocker and a separate protected destination. The reader never mounts a filesystem. A live or failing drive needs specialist acquisition. This command aborts on read errors and can leave an incomplete output. Preserve that partial file separately. Never redirect shell output onto evidence.
@@ -92,7 +111,7 @@ python .\\drive.py disk.img --partition 2 --recover mft-64 --output exhibit.bin
 
 Substitute a listed partition number and candidate ID. Use `--sector 4096` for a 4Kn image (default 512). Use `--raw` for a single volume without a partition table. GPT requires matching primary and backup arrays and valid CRCs. MBR supports extended partitions. Layout mode lists partitions without searching for deleted files. A full run hashes all bytes, including gaps, then scans supported partitions. Check every partition status for locked or unsupported volumes. Use `--expected HEX` with a separately saved whole-source SHA-256 on subsequent runs. Recovery rechecks the disk digest before creating a new file. Candidate offsets are relative to the filesystem, including inside unlocked volumes.
 
-Drive analysis reads bounded pages and does not impose the earlier 256 MiB image limit. It retains the 32 MiB per-file, 4096 candidate and 256 MiB combined candidate limits per partition. Filesystem feature restrictions still apply. JSON output includes hashes and candidate details. Store it securely. This command does not append to the Phase 5.4 custody ledger. For compatible small raw partitions you can still use `dfir.py` to manage a case.
+Drive analysis reads bounded pages and does not impose the earlier 256 MiB image limit. It streams files without the old 32 MiB ceiling. It lists up to 4096 candidates per partition. Filesystem feature restrictions still apply. JSON output includes hashes and candidate details. Store it securely. This command does not append to the Phase 5.4 custody ledger. For compatible small raw partitions you can still use `dfir.py` to manage a case.
 
 ### Linux block devices and encrypted volumes
 
@@ -118,7 +137,7 @@ Run `python -m unittest discover -v` for platform-independent tests. Linux CI al
 
 ## Offline partition recovery
 
-Phase 5.5 adds Python 3.10+ readers for single raw partitions up to 256 MiB. Use an authorized, unmounted, protected image copy starting at filesystem byte zero. Whole partitioned disks, physical devices, encrypted volumes and journal replay are outside this reader's scope. Source images are opened read-only. The tool loads the partition into memory and never mounts it. It limits individual candidates to 32 MiB, with up to 4096 candidates and 256 MiB total. Use a fresh case directory. Keep copies private.
+Phase 5.5 adds Python 3.10+ readers for single raw partitions up to 256 MiB. Use an authorized, unmounted, protected image copy starting at filesystem byte zero. Whole partitioned disks, physical devices, encrypted volumes and journal replay are outside this reader's scope. Source images are opened read-only. The tool loads the partition into memory and never mounts it. It limits results to 4096 candidates and 256 MiB total. Use drive.py or the workbench for larger images and files. Use a fresh case directory. Keep copies private.
 
 ```powershell
 $disk = ".\\partition.img"
@@ -158,6 +177,7 @@ Boot with `.\run-disk.ps1` for persistent evidence copies and reports. Add `-Net
 | 4 Evidence | Cycle shared files in inode order. Inspect a SHA-256 snapshot, signature hint, classic PCAP summary when applicable and 70-byte hex pages. Long paths show their suffix. Reselect the file after a shared write. Copy home creates a new file up to 8192 bytes. |
 | 5 Incidents | Select a row, assign it to your role, resolve or reopen it. New review creates a manual case. Both roles share the queue and may update it. The second page shows older records. |
 | 6 Timeline | Cycle event categories, page through matches or click a row to focus on its thread. |
+| 8 DFIR | Investigate guest history or host evidence, recover files, verify and report. |
 | 7 Alerts | Inspect changed cases, open one for triage or mark all read for the signed-in role. |
 
 Use `soc find auth 0` or `soc find network all 0 180` to set a timeline filter. Syntax is `soc find GROUP [TID|all] [SKIP] [SINCE]`. Groups are all, alerts, auth, process, network and storage. Counts cover the matching entries in the current boot's 64-event audit ring. SINCE is a guest tick. Flags classify audit events and can differ from incident counts. `soc read` acknowledges updates without resolving cases.

@@ -46,6 +46,7 @@ mod detection;
 mod ops;
 mod filters;
 mod soc;
+mod dfir;
 mod evidence;
 mod forensics;
 mod rtl;
@@ -309,6 +310,7 @@ fn kernel_main(boot_info: &'static BootInfo) -> ! {
     memory::frame_selftest();
     memory::teardown_selftest();
     dpm::init();
+    dfir::init();
     tls::init();
     loader::selftest();
     elf::self_test();

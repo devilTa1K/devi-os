@@ -8,6 +8,10 @@ Start with [Windows setup and the QEMU checklist](TESTING.md). For a persistent 
 
 Try the [new desktop walkthrough](TESTING.md#try-the-new-desktop). For optional dynamic storage and networking, run `.\run-disk.ps1 -LargeFiles -Network`. The first conversion preserves V1. Later V1 and V2 writes are independent.
 
+## Phase 5.7 Graphical DFIR
+
+Log in and run `dfir` or open SOC tab 8. Use Guest scan for the last shared deletion. For an external raw partition, run `.\\run-disk.ps1 -Dfir .\\partition.img -DfirRaw` and select Host scan. See [the workbench guide](TESTING.md#graphical-dfir) for large-file recovery, reports and custody.
+
 ## Phase 5.6 Whole-drive analysis
 
 Use `python drive.py disk.img --layout` to inventory GPT or MBR partitions. The [whole-drive guide](TESTING.md#whole-drive-analysis) covers verified imaging, Linux read-only devices, credentialed LUKS and BitLocker access, and recovery of fragmented files.

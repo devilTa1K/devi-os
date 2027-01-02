@@ -11,10 +11,12 @@ import secrets
 import stat
 import subprocess
 import sys
+import tempfile
+from contextlib import nullcontext
 from zlib import crc32
 
-from dfir import identify, publish
-from foreign_fs import scan, number
+from dfir import identify
+from foreign_fs import scan, number, chunks
 from upgrade_files import require
 
 PAGE = 1 << 20
@@ -240,26 +242,40 @@ def analyze_drive(path, *, sector=None, raw=False, partition=None, unlock=None, 
             if layout or ("encryption" in item and not unlock):
                 item["status"] = "locked" if "encryption" in item else "listed"
                 continue
-            if unlock:
-                with unlocked(f,part,unlock,key_file) as volume:
-                    label, files = scan(volume, large=True,fragments=fragments)
-            else:
+            with (unlocked(f,part,unlock,key_file) if unlock else nullcontext(part)) as volume:
                 try:
-                    label, files = scan(part, large=True,fragments=fragments)
+                    label, files = scan(volume,large=True,fragments=fragments)
                 except ValueError as exc:
                     if recover or partition or raw:
                         raise
                     item.update(status="skipped",reason=str(exc))
                     continue
-            item.update(status="scanned",filesystem=label,candidates=files.items_info)
-            for entry in files.items_info:
-                entry.update(identify(files[entry["path"]]))
-            if recover:
-                require(recover in files, "Unknown candidate")
-                require(fingerprint(f,size) == result["sha256"], "Source changed during recovery")
-                publish(output,files[recover])
-                item.update(recovered=recover,output_sha256=sha256(files[recover]).hexdigest())
-            del files
+                item.update(status="scanned",filesystem=label,candidates=files.items_info)
+                for entry in files.items_info:
+                    data = files[entry["path"]]
+                    entry.update(identify(data[:4096]))
+                    if entry["size"] > 4096 and entry["signature"] == "ASCII":
+                        entry["signature"] = "ASCII prefix"
+                    if entry["path"] == recover:
+                        expected_file = entry["sha256"]
+                if recover:
+                    require(recover in files, "Unknown candidate")
+                    # Stage alongside the destination. A hard link publishes without overwrite.
+                    with tempfile.TemporaryDirectory(dir=output.parent) as temp:
+                        staging = Path(temp)/"payload"
+                        with staging.open("xb") as dst:
+                            for chunk in chunks(files[recover]):
+                                require(dst.write(chunk) == len(chunk), "Short exhibit write")
+                            dst.flush()
+                            os.fsync(dst.fileno())
+                        with staging.open("rb") as saved:
+                            require(staging.stat().st_size == len(files[recover]) and
+                                    fingerprint(saved,len(files[recover])) == expected_file,
+                                    "Exhibit readback mismatch")
+                        require(fingerprint(f,size) == result["sha256"], "Source changed during recovery")
+                        os.link(staging,output)
+                    item.update(recovered=recover,output_sha256=expected_file)
+                del files
         return result
 
 

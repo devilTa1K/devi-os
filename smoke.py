@@ -117,12 +117,13 @@ def enter(proc, line):
 
 
 @contextlib.contextmanager
-def boot(folder, exe, number, optical=False, files=False, network=False, allow_restart=False, catalog=False, media=False):
+def boot(folder, exe, number, optical=False, files=False, network=False, allow_restart=False, catalog=False, media=False, dfir=False):
     medium = (["-boot", "d", "-cdrom", "deviltalk.iso"] if optical else
               ["-drive", "format=raw,if=ide,index=0,snapshot=on,file=boot.bin"])
     with subprocess.Popen([exe, "-machine", "pc,pcspk-audiodev=aud" if media else "pc", "-cpu", "max", "-smp", "1",
                            "-display", "none", "-vga", "std", "-nic", "user,model=rtl8139" if network else "none", "-qmp", "stdio", *([] if allow_restart else ["-no-reboot"]),
                            "-serial", f"file:serial{number}.log",
+                           *(["-serial","unix:dfir.sock","-fw_cfg","name=opt/deviltalk/dfir,string=1"] if dfir else []),
                            *medium,
                            *(["-audiodev","wav,id=aud,path=capture.wav,out.frequency=48000",
                               "-device","AC97,audiodev=aud","-fw_cfg","name=opt/deviltalk/media,file=sample.avi"] if media else []),

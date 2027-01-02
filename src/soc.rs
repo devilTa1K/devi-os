@@ -13,7 +13,7 @@ const DIM:u32=0xa4b6cc;
 const CYAN:u32=0x62eed3;
 const BLUE:u32=0x89bbff;
 const WARN:u32=0xff907d;
-const TABS:[&str;7]=["Overview","Traffic","Processes","Evidence","Incidents","Timeline","Alerts"];
+const TABS:[&str;8]=["Overview","Traffic","Processes","Evidence","Incidents","Timeline","Alerts","DFIR"];
 const PAGE:usize=70;
 
 struct Exhibit {
@@ -139,7 +139,7 @@ impl View {
     }
 }
 static UI:Mutex<View>=Mutex::new(View::new());
-pub fn clear(){*UI.lock()=View::new();}
+pub fn clear(){*UI.lock()=View::new();crate::dfir::clear();}
 fn ascii(s:&[u8])->&str {core::str::from_utf8(s).unwrap_or("?")}
 fn network()->(&'static str,u64,u64,u64,u64) {
     let card=crate::rtl::CARD.lock();
@@ -240,7 +240,8 @@ pub fn command(arg:&[u8],signed_in:bool){
         return;
     }
     let arg=arg.trim_ascii();
-    if arg.is_empty(){crate::gui::open_soc();}
+    if arg==b"dfir" {UI.lock().select(7);crate::gui::open_soc();}
+    else if arg.is_empty(){crate::gui::open_soc();}
     else if let Some(name)=arg.strip_prefix(b"export ") {
         match UI.lock().report(name.trim_ascii()) {
             Ok(())=>shell::out(b"SOC report saved to home",crate::CYAN),
@@ -257,7 +258,7 @@ pub fn command(arg:&[u8],signed_in:bool){
 pub fn key(c:char){
     if !shell::signed_in(){return;}
     match c {
-        '1'..='7'=>UI.lock().select(c as usize-'1' as usize),
+        '1'..='8'=>UI.lock().select(c as usize-'1' as usize),
         'e'=>UI.lock().save(false),
         _=>{}
     }
@@ -265,10 +266,14 @@ pub fn key(c:char){
 pub fn press(u:i32,v:i32){
     if !shell::signed_in(){return;}
     let mut ui=UI.lock();
-    if (52..92).contains(&v) && (20..916).contains(&u) && (u-20)%128<122 {
-        ui.select(((u-20)/128) as usize);return;
+    if (52..92).contains(&v) && (20..916).contains(&u) && (u-20)%112<106 {
+        ui.select(((u-20)/112) as usize);return;
     }
     if (544..580).contains(&v) && (734..920).contains(&u){ui.save(false);return;}
+    if ui.tab==7 {
+        if crate::dfir::click(u,v){ui.select(3);}
+        return;
+    }
     if ui.tab==5 && (171..444).contains(&v) && (24..914).contains(&u){
         if let Some(h)=audit::search(ui.query).hits[((v-171)/39) as usize] {
             ui.query.tid=Some(h.tid);ui.query.skip=0;
@@ -345,14 +350,15 @@ pub fn draw(c:&mut Canvas,x:i32,y:i32) {
     };
     let line=|c:&mut Canvas,u:i32,v:i32,t:&str,col|c.text(x+u,y+v,t.as_bytes(),col);
     for (i,label) in TABS.iter().enumerate() {
-        let u=20+i as i32*128;
+        let u=20+i as i32*112;
         let active=ui.tab==i;
-        c.round(x+u,y+52,122,40,8,if active{CYAN}else{CARD});
-        line(c,u+61-label.len() as i32*5,63,label,if active{BG}else{TEXT});
+        c.round(x+u,y+52,106,40,8,if active{CYAN}else{CARD});
+        line(c,u+53-label.len() as i32*5,63,label,if active{BG}else{TEXT});
     }
     let chain=audit::chain_sample();
     let active=rows.iter().filter(|r|r.id!=0 && r.state!=2).count();
     match ui.tab {
+        7=>crate::dfir::draw(c,x,y),
         0=>{
             let r=audit::review();
             for (i,(title,value,col)) in [
@@ -516,7 +522,7 @@ pub fn draw(c:&mut Canvas,x:i32,y:i32) {
     }
     c.fill(x+24,y+533,890,1,CARD);
     if ui.message.is_empty(){
-        line(c,28,555,"1-7 tabs    /    E export    /    Esc terminal",DIM);
+        line(c,28,555,"1-8 tabs    /    E export    /    Esc terminal",DIM);
     }else{line(c,28,555,&ui.message,CYAN);}
     line(c,620,555,crate::ops::status(),if crate::ops::status()=="Saved" {CYAN}else{WARN});
     c.round(x+734,y+544,186,36,8,CYAN);

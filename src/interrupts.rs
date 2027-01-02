@@ -170,6 +170,7 @@ extern "C" fn timer_handler(current_rsp: u64) -> u64 {
         crate::wan::on_tick();
         crate::audio::tick(ticks);
         crate::media::tick();
+        crate::dfir::tick();
         if ticks % 18 == 0 { crate::ops::wake(); }
         if ticks % 12 == 0 { crate::mouse::request(crate::mouse::CLOCK); }
     }

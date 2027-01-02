@@ -223,6 +223,7 @@ fn run(line: &[u8]) {
             let h=HISTORY.lock();
             for entry in h.recent().take(4) { out(entry,WHITE); }
         }
+        b"dfir" => crate::soc::command(b"dfir",signed_in),
         b"soc" => crate::soc::command(arg,signed_in),
         b"case" => crate::forensics::command(arg,signed_in),
         b"shield" => crate::shield::command(arg,signed_in),

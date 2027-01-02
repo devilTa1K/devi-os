@@ -1,5 +1,5 @@
 # QEMU only. Use a dedicated regular file, never a physical drive.
-param([switch]$Audio, [string]$Media, [switch]$SyncStore, [switch]$Network, [switch]$LargeFiles, [switch]$PrepareOnly, [switch]$AllowRestart, [switch]$SkipBuild)
+param([string]$Dfir, [switch]$DfirRaw, [switch]$Audio, [string]$Media, [switch]$SyncStore, [switch]$Network, [switch]$LargeFiles, [switch]$PrepareOnly, [switch]$AllowRestart, [switch]$SkipBuild)
 $ErrorActionPreference = "Stop"
 Push-Location $PSScriptRoot
 try {
@@ -105,6 +105,21 @@ try {
         $filename = $item.FullName.Replace(',',',,')
         $mediaArgs = @("-fw_cfg","name=opt/deviltalk/media,file=$filename")
     }
-    & qemu-system-x86_64 @nic @reset @sound @mediaArgs -fw_cfg "name=opt/deviltalk/apps,file=target/devil-store.cat" -machine $machine -vga std -cpu max -smp 1 -serial file:serial.log -drive "format=raw,if=ide,index=0,snapshot=on,file=$boot" -drive "format=raw,if=ide,index=1,file=deviltalk-notes.img" -drive "format=raw,if=ide,index=2,file=$shared" -drive "format=raw,if=ide,index=3,file=deviltalk-homes.img"
+    $launch = @($nic) + @($reset) + @($sound) + @($mediaArgs) + @(
+        "-fw_cfg","name=opt/deviltalk/apps,file=target/devil-store.cat","-machine",$machine,
+        "-vga","std","-cpu","max","-smp","1","-serial","file:serial.log",
+        "-drive","format=raw,if=ide,index=0,snapshot=on,file=$boot",
+        "-drive","format=raw,if=ide,index=1,file=deviltalk-notes.img",
+        "-drive","format=raw,if=ide,index=2,file=$shared",
+        "-drive","format=raw,if=ide,index=3,file=deviltalk-homes.img")
+    if ($Dfir) {
+        $inputImage = Get-Item -LiteralPath $Dfir -ErrorAction Stop
+        if (!($inputImage -is [IO.FileInfo])) { throw 'Select a regular image' }
+        $options = @()
+        if ($DfirRaw) { $options += "--raw" }
+        & python .\dfir_bridge.py $inputImage.FullName @options --launch @launch
+    } else {
+        & qemu-system-x86_64 @launch
+    }
     if ($LASTEXITCODE) { throw "QEMU exited with code $LASTEXITCODE" }
 } finally { Pop-Location }

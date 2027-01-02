@@ -399,7 +399,21 @@ def network(folder):
             print("PASS: SOC analyst report and role separation")
             print("PASS: persistent separate operator and analyst homes")
             from graphics_smoke import Desktop, pixel, save_png
-            with boot(folder, "qemu-system-x86_64", 8, files=True, network=True, allow_restart=True) as p:
+            from test_workbench import large_fixture
+            from dfir_bridge import Desk, serve, file_hash
+            import socket as local_socket
+            import threading as workers
+            external = folder/"host.img"
+            expected_hash = large_fixture(external)
+            desk = Desk(external,folder/"lab",raw=True)
+            listener = local_socket.socket(local_socket.AF_UNIX)
+            listener.bind(str(folder/"dfir.sock"))
+            listener.listen(1)
+            def bridge():
+                with listener.accept()[0] as endpoint, endpoint.makefile("rwb") as pipe:
+                    serve(desk,pipe,pipe)
+            workers.Thread(target=bridge,daemon=True).start()
+            with listener, boot(folder, "qemu-system-x86_64", 8, files=True, network=True, allow_restart=True, dfir=True) as p:
                 check(p, "login", "enter passphrase")
                 for digit in password:
                     keypress(p, digit)
@@ -432,8 +446,8 @@ def network(folder):
                 import time
                 def soc_tab(index, name):
                     if index:
-                        screen.click(120 + index*128, 134)
-                    screen.at(78 + index*128, 122, 0x62EED3)
+                        screen.click(116 + index*112, 134)
+                    screen.at(78 + index*112, 122, 0x62EED3)
                     screen.move(932, 90)
                     time.sleep(.3)
                     save_png(screen.grab(), "soc-" + name)
@@ -466,6 +480,30 @@ def network(folder):
                 screen.click(140, 565)
                 screen.move(931, 88)
                 save_png(screen.grab(), "soc-read")
+                soc_tab(7,"dfir")
+                screen.click(140,509)
+                screen.click(855,509)
+                screen.click(855,509)
+                screen.wait("recovered last deletion to operator home",lambda f: any(
+                    value==b"evidence" for key,value in _home_files(homes).items() if key.startswith("found-")))
+                screen.move(930,90)
+                save_png(screen.grab(),"dfir-guest")
+                def work(action,x,y,confirm=False):
+                    screen.click(x,y)
+                    if confirm:
+                        screen.click(x,y)
+                    screen.wait(action,lambda f: desk.events and desk.events[-1]["action"]==action
+                                and pixel(f,68,243)==0x62EED3,timeout=30)
+                    time.sleep(.35)
+                    screen.move(930,90)
+                    save_png(screen.grab(),"dfir-"+action)
+                work("scan",322,509)
+                work("recover",855,509,True)
+                assert file_hash(desk.root/"exhibit-000002.bin")==expected_hash
+                work("verify",322,563)
+                work("report",680,563)
+                desk.verify()
+                print("PASS: DFIR desktop native recovery, host scan, 40 MiB recovery, verification and report",flush=True)
                 screen.click(960, 82)
                 screen.at(254, 186, 0x62EED3)
                 print("PASS: SOC tabs, evidence copy, incident creation, assignment, resolution and report")

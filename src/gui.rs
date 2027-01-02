@@ -783,6 +783,7 @@ pub fn poll(queue:&ArrayQueue<Motion>,refresh:u8) {
         let Some(e)=queue.pop() else {break;};
         full|=ui.event(e);
     }
+    full|=crate::dfir::poll();
     if crate::media::poll(){ui.launch(MEDIA);full=true;}
     full|=dock_hover(old.0,old.1)!=dock_hover(ui.x,ui.y);
     if full || refresh!=0 || old!=(ui.x,ui.y) {
