@@ -41,7 +41,7 @@ At the shell type `desk`. The dock opens twelve windows. Right-click anywhere fo
 
 ## Digital forensics
 
-The guest and Python companion support DevilTalk 1 MiB shared images only. Each shared commit replaces one of two generations. **Stop writing to the shared disk after a deletion.** The tools look for an absent path and a vacated inode in consecutive generations. A removal can also result from quarantine. Respect the operator's quarantine policy. Never open recovered data as a program.
+The guest supports DevilTalk 1 MiB shared images. The Python companion also supports [offline partition recovery](#offline-partition-recovery). Each shared commit replaces one of two generations. **Stop writing to the shared disk after a deletion.** The tools look for an absent path and a vacated inode in consecutive generations. A removal can also result from quarantine. Respect the operator's quarantine policy. Never open recovered data as a program.
 
 ### Guest
 
@@ -76,6 +76,36 @@ python .\\dfir.py verify $case
 Inspect opens the image read-only. It checks labels, committed headers, table structure, extents and payload hashes. A damaged committed bank stops analysis. The JSON lists paths, inodes, byte offsets, lengths, hashes, signature hints and available PNG, GIF or PCAP fields. The timeline compares generations by inode. File signatures are hints and the filesystem supplies no creation or deletion dates.
 
 Acquisition requires a new case directory and saves image.bin. Keep the case private, outside version control and separate from the original. Use one writer. Recovery writes a numbered .bin exhibit, including V2 files up to 32768 bytes. The numbered text report includes metadata, changes and the custody trail through the preceding event. Each numbered JSON event binds the source digest, actor, UTC host time and previous event hash. Save **each printed tip separately**. Verify against the latest trusted tip with `python .\\dfir.py verify $case --tip HASH`. Compare the tip before adding new records. Without an independent tip, a rewritten or truncated history may look valid. Names are self-declared. Transfer changes the recorded custodian only. These files are unencrypted and require host access controls. Interrupted writes can leave incomplete cases. Preserve those files separately and reacquire from the protected image in a fresh directory.
+
+## Offline partition recovery
+
+Phase 5.5 adds Python 3.10+ readers for single raw partitions up to 256 MiB. Use an authorized, unmounted, protected image copy starting at filesystem byte zero. Whole partitioned disks, physical devices, encrypted volumes and journal replay are outside this reader's scope. Source images are opened read-only. The tool loads the partition into memory and never mounts it. It limits individual candidates to 32 MiB, with up to 4096 candidates and 256 MiB total. Use a fresh case directory. Keep copies private.
+
+```powershell
+$disk = ".\\partition.img"
+$case = ".\\dfir-cases\\lab55"
+New-Item -ItemType Directory -Force .\\dfir-cases | Out-Null
+python .\\dfir.py inspect $disk
+python .\\dfir.py acquire $case operator $disk
+python .\\dfir.py inspect "$case\\image.bin"
+$id = Read-Host "Paste a candidate ID from recoverable"
+python .\\dfir.py recover $case operator $id
+python .\\dfir.py report $case operator
+$tip = Read-Host "Paste the tip printed by report"
+python .\\dfir.py verify $case --tip $tip
+```
+
+Save each tip outside the case. See [custody limitations](#digital-forensics). The path field is a candidate ID for these formats. Filenames are untrusted hints. Inspect numbered .bin files as data. A hash confirms reproducibility against the image. It cannot prove that bytes match the original before deletion.
+
+| Reader | Recovery scope |
+|---|---|
+| FAT32 | Deleted short entries in reachable directories. First name byte is lost. Requires free clusters and assumes contiguous storage. Fragmented files can produce incorrect bytes. |
+| NTFS | Free MFT records with resident data or supported uncompressed, non-sparse unnamed runs on free clusters. Requires supported record fixups and single-stream MFT metadata up to 32 MiB. No split attribute lists or alternate streams. |
+| ext4 | Free deleted inodes retaining up to four inline initialized extents. Also searches free blocks for aligned contiguous PNGs with intact chunk CRCs. Filenames and deletion times are unavailable. The same bytes can appear under both inode and PNG IDs. |
+
+Overwriting, TRIM, stale metadata, uninitialized groups and unsupported layouts can leave no usable candidates. These readers check selected structures and allocation information. They do not verify every filesystem checksum or repair damaged volumes. No results cannot establish that nothing was deleted.
+
+Run `python -m unittest discover -v` for platform-independent fixtures. The Linux CI script `filesystem_smoke.py` additionally creates disposable 64 MiB images. Only the fresh NTFS fixture is temporarily mounted for creating and deleting the sample. Recovery runs after unmount.
 
 ## Security Operations Center
 

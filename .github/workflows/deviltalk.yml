@@ -5,6 +5,18 @@ on:
 permissions:
   contents: read
 jobs:
+  recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Recover deleted files from disposable FAT32, ext4 and NTFS images
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends dosfstools mtools e2fsprogs ntfs-3g
+          python3 -u filesystem_smoke.py
   build:
     runs-on: windows-2022
     timeout-minutes: 30

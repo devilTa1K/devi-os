@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import struct
 
+from foreign_fs import LIMIT, scan
 from upgrade_files import SIZE, V1, V2, parse, require
 
 
@@ -74,7 +75,15 @@ def inventory(table, data, dynamic):
 
 
 def analyze(image):
-    require(len(image) == SIZE and image[:512] in (V1, V2), "Expected 1 MiB DT-FILES V1/V2")
+    if image[:512] not in (V1,V2):
+        label, candidates = scan(image)
+        for item in candidates.items_info:
+            item.update(identify(candidates[item["path"]]))
+        return dict(format=label, image_sha256=digest(image), snapshots=[], timeline=[],
+                    candidates=candidates.items_info, recoverable=sorted(candidates),
+                    scope="Deleted-file candidates only. Hashes identify recovered bytes. "
+                          "Original content, names and deletion times are unverified."), candidates
+    require(len(image) == SIZE, "Expected 1 MiB DT-FILES V1/V2")
     dynamic = image[:512] == V2
     trees = sorted(t for bank in (0,1) if (t := parse(image, bank, dynamic=dynamic)))
     require(trees or not any(image[1536:]), "Uncommitted data")
@@ -127,10 +136,13 @@ def report(summary, events):
     lines = ["DevilTalk DFIR | Investigation report", summary["scope"],
              "Shared disk " + summary["format"], "Image SHA-256 " + summary["image_sha256"],
              "", "Retained metadata and signature hints"]
+    if "candidates" in summary:
+        lines.extend(json.dumps(item, sort_keys=True) for item in summary["candidates"])
     for snap in summary["snapshots"]:
         lines.append("Generation " + str(snap["generation"]))
         lines.extend(json.dumps(item, sort_keys=True) for item in snap["entries"])
-    lines.extend(["", "Generation timeline"])
+    if summary["snapshots"]:
+        lines.extend(["", "Generation timeline"])
     for event in summary["timeline"]:
         lines.append("Generation {generation} | inode {inode} | {change} | ".format(**event)
                      + " -> ".join((item or {}).get("path", "-") for item in (event["before"],event["after"])))
@@ -142,7 +154,7 @@ def report(summary, events):
 
 def verify(root, pin=None):
     require(root.is_dir() and not root.is_symlink(), "Expected case directory")
-    summary, deleted = analyze(read(root/"image.bin"))
+    summary, deleted = analyze(read(root/"image.bin", LIMIT))
     files = {p.name for p in root.iterdir()}
     expected = {"image.bin"}
     events, holder, tip = [], None, "0"*64
@@ -183,7 +195,7 @@ def artifact(action, seq):
 def record(root, action, who, value=None):
     actor(who)
     if action == "acquire":
-        image = read(Path(value))
+        image = read(Path(value), LIMIT)
         summary, deleted = analyze(image)
         events, tip = [], "0"*64
         root.mkdir(mode=0o700)
@@ -201,7 +213,7 @@ def record(root, action, who, value=None):
     else:
         require(action in ("recover","report"), "Unknown action")
         if action == "recover":
-            require(value in deleted, "No validated deleted file at this path")
+            require(value in deleted, "Unknown recovery path or candidate ID")
             entry["path"] = value
             data = deleted[value]
         else:
@@ -227,7 +239,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.action == "inspect":
-            print(json.dumps(analyze(read(Path(args.image)))[0], indent=2))
+            print(json.dumps(analyze(read(Path(args.image), LIMIT))[0], indent=2))
         elif args.action == "verify":
             _, _, events, holder, tip = verify(Path(args.case), args.tip)
             print("Verified", len(events), "events | Custodian", holder, "| Tip", tip)

@@ -8,6 +8,10 @@ Start with [Windows setup and the QEMU checklist](TESTING.md). For a persistent 
 
 Try the [new desktop walkthrough](TESTING.md#try-the-new-desktop). For optional dynamic storage and networking, run `.\run-disk.ps1 -LargeFiles -Network`. The first conversion preserves V1. Later V1 and V2 writes are independent.
 
+## Phase 5.5 Offline filesystem recovery
+
+Use `python dfir.py inspect partition.img` on a raw FAT32, NTFS or ext4 partition copy. [Recovery limits and commands](TESTING.md#offline-partition-recovery) cover candidate selection, evidence extraction and report verification.
+
 ## Phase 5.4 Digital forensics
 
 Use `case recover /lost found` as operator immediately after a shared-file deletion. For an investigation, shut down QEMU and use [the offline DFIR guide](TESTING.md#digital-forensics) to inspect a V1 or V2 image, record custody, recover verified files and generate a report. Only the last two filesystem generations are retained.
