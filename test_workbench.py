@@ -72,8 +72,28 @@ class Workbench(unittest.TestCase):
             self.assertIn(b"verified",desk.respond(b"DT000000062V\n"))
             self.assertIn(b"Transferred",desk.respond(b"DT000000072T\n"))
             self.assertIn(b"acquisition.img",desk.respond(b"DT000000081A\n"))
+            self.assertEqual(Desk.verify_saved(desk.root,desk.tip),len(desk.events))
+            with self.assertRaises(ValueError):
+                Desk.verify_saved(desk.root,"0"*64)
             (desk.root/"inventory.json").write_bytes(b"modified")
+            with self.assertRaises(ValueError):
+                Desk.verify_saved(desk.root,desk.tip)
             self.assertIn(b"Evidence changed",desk.respond(b"DT000000091V\n"))
+
+    def test_mapped_fragments(self):
+        from test_foreign_fs import fat
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp)/"fragmented.img"
+            image = fat()
+            image[1060*512:1061*512] = b"Z"*512
+            source.write_bytes(image)
+            data = b"A"*512+b"Z"*88
+            desk = Desk(source,Path(tmp)/"case",raw=True,fat_id="fat-540672",
+                        fat_runs="3:1,6:1",file_hash=sha256(data).hexdigest())
+            desk.execute("operator","S")
+            desk.execute("operator","R")
+            self.assertEqual((desk.root/"exhibit-000002.bin").read_bytes(),data)
+            desk.verify()
 
     def test_dtfs(self):
         from test_dfir import disk

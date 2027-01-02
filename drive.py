@@ -207,14 +207,14 @@ def unlocked(f, view, kind, keyfile):
 
 def analyze_drive(path, *, sector=None, raw=False, partition=None, unlock=None, key_file=None,
                   recover=None, output=None, layout=False, image=None, expected=None,
-                  fat_runs=None, file_hash=None):
+                  fat_runs=None, file_hash=None, fat_id=None):
     fragments = None
-    if fat_runs is not None or file_hash is not None:
-        require(recover and fat_runs and file_hash and len(fat_runs) < 8192
+    if fat_runs is not None or file_hash is not None or fat_id is not None:
+        require((recover or fat_id) and (partition or raw) and fat_runs and file_hash and len(fat_runs) < 8192
                 and re.fullmatch(r"[0-9]+:[0-9]+(,[0-9]+:[0-9]+)*",fat_runs),
                 "Specify --recover, --fat-runs START:COUNT,... and --file-hash SHA256")
         runs = [tuple(map(int,pair.split(":"))) for pair in fat_runs.split(",")]
-        fragments = recover, runs, file_hash
+        fragments = fat_id or recover, runs, file_hash
     require(bool(output) == bool(recover), "Use --recover ID with --output FILE")
     require(not key_file or unlock, "Key file needs --unlock")
     require(not (layout and (unlock or recover)), "Layout only")

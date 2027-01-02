@@ -1,5 +1,5 @@
 # QEMU only. Use a dedicated regular file, never a physical drive.
-param([string]$Dfir, [switch]$DfirRaw, [switch]$Audio, [string]$Media, [switch]$SyncStore, [switch]$Network, [switch]$LargeFiles, [switch]$PrepareOnly, [switch]$AllowRestart, [switch]$SkipBuild)
+param([string]$Dfir, [switch]$DfirRaw, [int]$DfirPartition, [string]$DfirFatId, [string]$DfirRuns, [string]$DfirHash, [switch]$Audio, [string]$Media, [switch]$SyncStore, [switch]$Network, [switch]$LargeFiles, [switch]$PrepareOnly, [switch]$AllowRestart, [switch]$SkipBuild)
 $ErrorActionPreference = "Stop"
 Push-Location $PSScriptRoot
 try {
@@ -117,6 +117,11 @@ try {
         if (!($inputImage -is [IO.FileInfo])) { throw 'Select a regular image' }
         $options = @()
         if ($DfirRaw) { $options += "--raw" }
+        if ($DfirPartition) { $options += @("--partition","$DfirPartition") }
+        if ($DfirFatId -or $DfirRuns -or $DfirHash) {
+            if (!$DfirFatId -or !$DfirRuns -or !$DfirHash) { throw 'Specify candidate ID, runs and original SHA-256' }
+            $options += @("--fat-id",$DfirFatId,"--fat-runs",$DfirRuns,"--file-hash",$DfirHash)
+        }
         & python .\dfir_bridge.py $inputImage.FullName @options --launch @launch
     } else {
         & qemu-system-x86_64 @launch

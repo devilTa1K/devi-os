@@ -39,6 +39,30 @@ class Desk:
         self.tip = digest(raw)
         print("DFIR",action,"| Save custody tip separately",self.tip,file=sys.stderr,flush=True)
 
+    @classmethod
+    def verify_saved(cls, root, trusted_tip):
+        require(root.is_dir() and not root.is_symlink() and
+                re.fullmatch("[0-9a-f]{64}",trusted_tip), "Expected a case and a trusted tip")
+        desk = cls.__new__(cls)
+        desk.root, desk.tip, desk.events = root, trusted_tip, []
+        for name in sorted(root.iterdir()):
+            if not re.fullmatch(r"[0-9]{6}\.json",name.name):
+                continue
+            require(not name.is_symlink() and name.is_file() and name.stat().st_size <= 16384,
+                    "Invalid record")
+            event = json.loads(name.read_bytes())
+            require(isinstance(event,dict) and event.get("sequence")==len(desk.events)+1
+                    and isinstance(event.get("previous"),str), "Invalid sequence")
+            if "output" in event:
+                require(isinstance(event["output"],str) and
+                        re.fullmatch(r"inventory\.json|acquisition\.img|report-[0-9]+\.json|exhibit-[0-9]+\.bin",
+                                     event["output"]) and isinstance(event.get("sha256"),str),
+                        "Unexpected exhibit name")
+            desk.events.append(event)
+        require(desk.events, "Missing custody records")
+        desk.verify()
+        return len(desk.events)
+
     def verify(self):
         tip = "0"*64
         expected = set()
@@ -81,6 +105,8 @@ class Desk:
                 with source(self.path,self.options.get("sector")) as (f,size,_):
                     native = size == SIZE and f.read(512) in (V1,V2)
                 info = self.native() if native else analyze_drive(self.path,**self.options)
+                if self.options.get("fat_id"):
+                    info["cluster_map"] = {k:self.options[k] for k in ("fat_id","fat_runs","file_hash")}
                 self.inventory = info
                 self.entries = [(p,c) for p in info["partitions"] for c in p.get("candidates",[])]
                 inventory = self.root/"inventory.json"
@@ -177,11 +203,38 @@ def main():
     parser.add_argument("--sector",type=int,choices=[512,4096])
     parser.add_argument("--unlock",choices=["luks","bitlk"])
     parser.add_argument("--key-file",type=Path)
-    parser.add_argument("--launch",nargs=argparse.REMAINDER,required=True)
+    parser.add_argument("--fat-id")
+    parser.add_argument("--fat-runs")
+    parser.add_argument("--file-hash")
+    parser.add_argument("--verify-tip",help="Verify a saved case directory instead of launching QEMU")
+    parser.add_argument("--launch",nargs=argparse.REMAINDER)
     args = parser.parse_args()
+    if args.verify_tip:
+        try:
+            print("Verified",Desk.verify_saved(args.source,args.verify_tip),"custody records and outputs")
+            return
+        except (ValueError, TypeError, OSError, RecursionError) as exc:
+            parser.error(str(exc))
+    if not args.launch:
+        parser.error("Supply --launch and the QEMU arguments")
+    if args.raw and args.partition is not None:
+        parser.error("Choose --raw or --partition")
+    if args.fat_id or args.fat_runs or args.file_hash:
+        if not (args.fat_id and args.fat_runs and args.file_hash and (args.raw or args.partition)):
+            parser.error("Specify FAT candidate, runs, SHA-256 and one volume")
+    for i, flag in enumerate(args.launch[:-1]):
+        value = args.launch[i+1]
+        if flag == "-serial" and value.startswith("file:"):
+            target = Path(value[5:])
+        elif flag == "-drive" and "file=" in value:
+            target = Path(value.split("file=",1)[1].split(",",1)[0])
+        else:
+            continue
+        if target.exists() and args.source.samefile(target):
+            parser.error("Use an offline copy separate from all attached devices and logs")
     args.directory.mkdir(exist_ok=True,mode=0o700)
     base = Path(tempfile.mkdtemp(prefix="desk-",dir=args.directory))
-    opts = {k:getattr(args,k) for k in ("raw","partition","sector","unlock","key_file")}
+    opts = {k:getattr(args,k) for k in ("raw","partition","sector","unlock","key_file","fat_id","fat_runs","file_hash")}
     desk = Desk(args.source,base/"case",**opts)
     print("DFIR outputs",desk.root,file=sys.stderr,flush=True)
     with subprocess.Popen(["qemu-system-x86_64",*args.launch,"-serial","stdio",
