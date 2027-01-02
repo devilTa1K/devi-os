@@ -55,7 +55,7 @@ impl Session{
         days+=date.day-1;
         let mut seed=[0u64;4];
         // No clock, MAC address or predictable fallback for TLS entropy.
-        if unsafe{__cpuid(1)}.ecx & (1<<30)==0{return Err(b"TLS needs RDRAND");}
+        if __cpuid(1).ecx & (1<<30)==0{return Err(b"TLS needs RDRAND");}
         for word in &mut seed {
             if !(0..16).any(|_|unsafe{_rdrand64_step(word)}==1){return Err(b"TLS entropy unavailable");}
         }

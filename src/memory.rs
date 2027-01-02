@@ -81,35 +81,6 @@ pub fn install(mapper: OffsetPageTable<'static>, frames: BootInfoFrameAllocator)
     });
 }
 
-/// Map one fresh physical frame at `addr` so that ring 3 may access it.
-/// The parent page tables also get USER_ACCESSIBLE, or the CPU would still
-/// refuse user access to the page.
-pub fn map_user_page(addr: u64, writable: bool) -> Result<(), ()> {
-    let mut guard = MANAGER.lock();
-    let m = guard.as_mut().ok_or(())?;
-
-    let page = Page::<Size4KiB>::containing_address(VirtAddr::new(addr));
-    let frame = m.frames.allocate_frame().ok_or(())?;
-
-    let mut flags = PageTableFlags::PRESENT | PageTableFlags::USER_ACCESSIBLE;
-    if writable {
-        flags |= PageTableFlags::WRITABLE;
-    }
-    let parent_flags =
-        PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::USER_ACCESSIBLE;
-
-    // SAFETY: the frame was just taken from the allocator, so nothing else
-    // uses it, and the page lies in the user region (PML4 slot 170), which
-    // no kernel mapping overlaps.
-    unsafe {
-        m.mapper
-            .map_to_with_table_flags(page, frame, flags, parent_flags, &mut m.frames)
-            .map_err(|_| ())?
-            .flush();
-    }
-    Ok(())
-}
-
 /// Turn on the no-execute bit. Must run before any page table entry uses
 /// NO_EXECUTE, or the CPU treats that bit as reserved and faults.
 pub fn enable_nx() -> bool {
@@ -122,28 +93,6 @@ pub fn enable_nx() -> bool {
     Efer::read().contains(EferFlags::NO_EXECUTE_ENABLE)
 }
 
-/// Change the permissions of an already-mapped user page.
-pub fn protect_user_page(addr: u64, writable: bool, executable: bool) -> Result<(), ()> {
-    let mut guard = MANAGER.lock();
-    let m = guard.as_mut().ok_or(())?;
-    let page = Page::<Size4KiB>::containing_address(VirtAddr::new(addr));
-
-    let mut flags = PageTableFlags::PRESENT | PageTableFlags::USER_ACCESSIBLE;
-    if writable {
-        flags |= PageTableFlags::WRITABLE;
-    }
-    if !executable {
-        flags |= PageTableFlags::NO_EXECUTE;
-    }
-
-    // SAFETY: the page is one we mapped in map_user_page, so changing only
-    // its permission bits cannot break another mapping.
-    unsafe {
-        m.mapper.update_flags(page, flags).map_err(|_| ())?.flush();
-    }
-    Ok(())
-}
-
 // ---- Stage 9b: SMEP and SMAP ----
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -153,11 +102,11 @@ static SMAP_ON: AtomicBool = AtomicBool::new(false);
 pub fn enable_smep_smap() -> (bool, bool) {
     use x86_64::registers::control::{Cr4, Cr4Flags};
 
-    let max_leaf = unsafe { core::arch::x86_64::__cpuid(0) }.eax;
+    let max_leaf = core::arch::x86_64::__cpuid(0).eax;
     if max_leaf < 7 {
         return (false, false);
     }
-    let leaf7 = unsafe { core::arch::x86_64::__cpuid_count(7, 0) };
+    let leaf7 = core::arch::x86_64::__cpuid_count(7, 0);
     let smep = leaf7.ebx & (1 << 7) != 0;
     let smap = leaf7.ebx & (1 << 20) != 0;
 
@@ -211,7 +160,7 @@ pub fn guard_page(addr: u64) {
         let page = Page::<Size4KiB>::containing_address(VirtAddr::new(addr));
         // SAFETY: the page lies inside a heap buffer we own and never free
         // or touch again, so removing its mapping cannot break anything.
-        let result = unsafe { m.mapper.unmap(page) };
+        let result = m.mapper.unmap(page);
         if let Ok((_frame, flush)) = result {
             flush.flush();
             let i = GUARD_COUNT.fetch_add(1, Ordering::Relaxed);

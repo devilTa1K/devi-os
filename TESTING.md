@@ -77,28 +77,32 @@ Inspect opens the image read-only. It checks labels, committed headers, table st
 
 Acquisition requires a new case directory and saves image.bin. Keep the case private, outside version control and separate from the original. Use one writer. Recovery writes a numbered .bin exhibit, including V2 files up to 32768 bytes. The numbered text report includes metadata, changes and the custody trail through the preceding event. Each numbered JSON event binds the source digest, actor, UTC host time and previous event hash. Save **each printed tip separately**. Verify against the latest trusted tip with `python .\\dfir.py verify $case --tip HASH`. Compare the tip before adding new records. Without an independent tip, a rewritten or truncated history may look valid. Names are self-declared. Transfer changes the recorded custodian only. These files are unencrypted and require host access controls. Interrupted writes can leave incomplete cases. Preserve those files separately and reacquire from the protected image in a fresh directory.
 
-## Standalone FAT32 recovery
+## Standalone recovery
 
-Use an authorized offline copy of a raw FAT32 partition beginning at byte zero. The separate launcher starts QEMU without networking or COM2. It attaches disposable notes, a snapshot overlay over the source, and an empty output disk. Your usual shared and home disks stay detached. The native mode disables normal guest filesystem mounts and the guest IDE driver rejects writes to the source. Use a trusted copy outside build and log directories.
+Use an authorized offline copy of a single raw FAT32, NTFS or ext4 partition beginning at byte zero. Choose a 512-byte-sector image from 32 MiB to 128 GiB. The launcher starts QEMU without networking or COM2 and attaches disposable notes, a snapshot overlay over the source and a fresh output disk. The normal guest volumes remain detached. The guest IDE driver rejects writes to the source.
 
 ```powershell
 .\\run-native.ps1 -Source .\\partition.img
 ```
 
-1. Sign in as operator and enter `dfir`. Check for **NATIVE FAT32**.
-2. Select **FAT32 scan** and browse deleted root entries with Previous or Next. The first short-name character is lost. Names are hints.
-3. Select **Recover** twice within five seconds. The guest checks cluster availability, copies in batches and verifies SHA-256 by rereading the output. **Stop** interrupts the current job. Wait for **Output verified** before exiting. **Verify** repeats the readback for the same selected entry.
-4. Close QEMU. The launcher exports a verified `exhibit.bin` under the new `dfir-cases/native-...` session folder. Keep the raw output and console hash with the evidence. Each boot supports one completed exhibit. A second export never replaces an existing file.
-
-To check and unpack a saved receipt again, choose a fresh output path.
+1. Log in as operator and enter `dfir`. Look for **NATIVE DFIR**.
+2. **Scan** lists deleted entries. **Carve PNG** searches allocation-unit boundaries for contiguous PNGs in free space, checking the signature, chunk lengths, CRCs and end marker. Switching scans resets pending selections.
+3. Browse with **Previous** and **Next**. **Toggle** adds or removes the current result. **Queue all** selects every result in scan order. **Clear** clears pending selections.
+4. Click **Recover** twice within five seconds. With an empty queue only the current result is copied. Each file receives a separate receipt after SHA-256 readback. **Stop** cancels active work. Completed receipts survive stops and errors. If a file fails, remove it from the queue before retrying. **Verify** checks the saved copy of the selected entry.
+5. Wait for **Output verified** and close QEMU. PowerShell exports `exhibit.bin`, `exhibit-002.bin` and subsequent files under the new `dfir-cases/native-...` folder. Keep output.img and the session log. The exporter uses numbered names regardless of names found in evidence. It refuses to overwrite existing outputs. To repeat export, use a fresh directory.
 
 ```powershell
-.\\export-native.ps1 -Disk .\\output.img -Output .\\checked.bin
+.\\export-native.ps1 -Disk .\\output.img -Output .\\fresh\\exhibit.bin
 ```
 
-The native scanner supports 512-byte sectors, a FAT32 root chain of at most 512 sectors, up to 256 nonempty deleted short entries, and partition images up to 128 GiB. Recovery assumes contiguous clusters. A matching hash confirms the copy, not the original order or historical identity of the bytes. Reallocated clusters or differing FAT mirrors abort extraction. Cancelled runs may leave partial bytes on the output disk without a completed receipt. Keep all unencrypted session files private. Allow space for the output disk (up to 4 GiB plus two sectors) and the exported file. Guest login expiration interrupts long copies.
+| Native reader | Scope |
+|---|---|
+| FAT32 | Recursive traversal of reachable live directories, 2048 directory sectors, short names and contiguous deleted files. The initial name character is lost. |
+| NTFS | Up to 32768 1 KiB MFT records. Free records with an unnamed resident stream or up to 32 uncompressed, non-sparse runs. Split attribute lists are unsupported. |
+| ext4 | 1, 2 or 4 KiB blocks, up to 1024 groups and 32768 free inode checks. Deleted files with nonzero deletion time and up to four surviving inline extents. No journal replay. |
+| PNG | Contiguous aligned PNGs up to 4 MiB and 4096 chunks. CRC checks do not validate decoded pixels. |
 
-Use the [host-assisted workbench](#graphical-dfir) for nested directories, mapped fragments, NTFS, ext4, partition tables and encrypted volumes.
+The scan is bounded to 256 results. Individual files fit a 32-bit byte count. Output capacity is the smaller of the image size or 4 GiB, plus two sectors. Each file consumes one receipt sector and whole data sectors. Reused blocks, session expiry and insufficient space can interrupt a batch. Uncommitted bytes can remain on the output disk. Store all outputs privately. A matching hash verifies the copy. It cannot prove the original contents or the order of lost fragments. Use the [host-assisted workbench](#graphical-dfir) for whole disks, credentialed encrypted volumes, mapped FAT fragments and deeper ext4 extent trees.
 
 ## Graphical DFIR
 

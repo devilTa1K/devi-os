@@ -1,7 +1,7 @@
 //! i8042 auxiliary port, IRQ12. Decode only three bytes in interrupt context.
 //! All window operations and drawing run on the executor.
 use crate::pointer::{Decoder, Motion};
-use core::sync::atomic::{AtomicBool, AtomicU8, Ordering::*};
+use core::sync::atomic::{AtomicU8, Ordering::*};
 use crossbeam_queue::ArrayQueue;
 use futures_util::task::AtomicWaker;
 use spin::{Mutex, Once};
@@ -10,7 +10,6 @@ use x86_64::instructions::port::Port;
 static QUEUE: Once<ArrayQueue<Motion>> = Once::new();
 static DECODER: Mutex<Decoder> = Mutex::new(Decoder::new());
 static WAKER: AtomicWaker = AtomicWaker::new();
-static ENABLED: AtomicBool = AtomicBool::new(false);
 // Keep concurrent timer, playback and input requests when coalescing.
 pub const INPUT:u8=1;
 pub const FULL:u8=2;
@@ -19,7 +18,6 @@ pub const PLAYBACK:u8=8;
 pub const CLIENT:u8=16;
 static REFRESH: AtomicU8 = AtomicU8::new(0);
 
-pub fn enabled() -> bool { ENABLED.load(Relaxed) }
 pub fn redraw() {
     request(FULL);
 }
@@ -83,7 +81,6 @@ pub fn init() {
             let [a,b] = pics.read_masks();
             pics.write_masks(a & !4, b & !16);
         }
-        ENABLED.store(true, Release);
     }
 }
 

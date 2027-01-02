@@ -79,6 +79,97 @@ def check(folder):
     print("PASS: native export, no overwrite, damaged receipt and payload refusal",flush=True)
 
 
+def receipts(output):
+    image = output.read_bytes()
+    pos, entries = 512, []
+    while image[pos:pos+8] == b"DTCOPY58":
+        head = image[pos:pos+512]
+        if hashlib.sha256(head[:480]).digest() != head[480:]:
+            break
+        size = int.from_bytes(head[8:12], "little")
+        data = image[pos+512:pos+512+size]
+        assert hashlib.sha256(data).digest() == head[32:64]
+        entries.append((head[72:240].rstrip(b"\0"),data))
+        pos += 512 + ((size+511)//512)*512
+    return entries
+
+
+def extra(folder, fs):
+    from filesystem_smoke import make
+    from test_foreign_fs import png
+    (folder/"boot.bin").write_bytes(BOOT.read_bytes())
+    (folder/"test.img").write_bytes(TAG.ljust(1<<20,b"\0"))
+    source = folder/"source.img"
+    payload = folder/"source.png"
+    payload.write_bytes(png())
+    second = bytes(range(251))*80
+    if fs == "nested":
+        with source.open("xb") as f:
+            f.truncate(64<<20)
+        run("mkfs.fat","-F","32",source)
+        for path in ("::DIR","::DIR/SUB"):
+            run("mmd","-i",source,path)
+        two = folder/"two.bin"
+        two.write_bytes(second)
+        run("mcopy","-i",source,payload,"::ROOT.PNG")
+        run("mcopy","-i",source,two,"::DIR/SUB/SECOND.BIN")
+        run("mdel","-i",source,"::ROOT.PNG","::DIR/SUB/SECOND.BIN")
+    else:
+        if fs=="runs":
+            payload.write_bytes(second)
+        make(folder,"NTFS" if fs=="runs" else fs,source,payload)
+    before = hashlib.sha256(source.read_bytes()).digest()
+    output = folder/"output.img"
+    output.write_bytes((b"DTOUT058"+(2048).to_bytes(4,"little")).ljust(1<<20,b"\0"))
+    with boot(folder,"qemu-system-x86_64",59,native=True) as p:
+        enter(p,"login")
+        expect(p,"enter passphrase",timeout=12)
+        password = os.environ["GITHUB_RUN_ID"]
+        for digit in password:
+            keypress(p,digit)
+        expect(p,"*"*len(password),timeout=8)
+        keypress(p,"ret")
+        expect(p,"operator: 5 minute session",timeout=160)
+        enter(p,"dfir")
+        screen = Desktop(p,folder)
+        screen.at(862,122,0x62EED3)
+        screen.click(140,509)
+        time.sleep(.8)
+        save_png(screen.grab(),"scan-"+fs)
+        if fs=="nested":
+            screen.click(140,563) # toggle first
+            screen.click(680,509) # next
+            screen.click(140,563) # toggle second
+            save_png(screen.grab(),"nested-queue")
+        def recover(n):
+            screen.click(855,509)
+            screen.click(855,509)
+            screen.wait("verified "+fs,lambda f:len(receipts(output))==n,timeout=45)
+            screen.at(68,243,0x62EED3)
+        recover(2 if fs=="nested" else 1)
+        if fs=="ext4":
+            screen.click(322,509)
+            screen.at(68,243,0xFF907D)
+            screen.wait("PNG carving complete",lambda f:pixel(f,68,243)==0x62EED3,timeout=120)
+            save_png(screen.grab(),"carved-png")
+            recover(2)
+        save_png(screen.grab(),"verified-"+fs)
+    assert hashlib.sha256(source.read_bytes()).digest()==before
+    rows=receipts(output)
+    assert rows[0][1]==payload.read_bytes()
+    if fs=="nested":
+        assert rows[1][0].startswith(b"/DIR/SUB/") and rows[1][1]==second
+        run("pwsh","-NoProfile","-File","export-native.ps1","-Disk",output,"-Output",folder/"first.bin")
+        assert (folder/"first.bin").read_bytes()==png()
+        assert (folder/"exhibit-002.bin").read_bytes()==second
+    if fs=="ext4":
+        assert rows[1][0].startswith(b"png-") and rows[1][1]==png()
+    print("PASS: native",fs,"verified",len(rows),"exhibits on unmodified source",flush=True)
+
+
 if __name__=="__main__":
     with tempfile.TemporaryDirectory() as tmp:
         check(Path(tmp))
+    for name in ("nested","ext4","NTFS","runs"):
+        with tempfile.TemporaryDirectory() as tmp:
+            extra(Path(tmp),name)

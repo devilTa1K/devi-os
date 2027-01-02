@@ -1,10 +1,10 @@
-# Standalone FAT32 workbench. QEMU opens the input behind a disposable overlay.
+# Standalone FAT32, NTFS and ext4 workbench. QEMU opens the input behind a disposable overlay.
 param([Parameter(Mandatory=$true)][string]$Source, [switch]$SkipBuild)
 $ErrorActionPreference = 'Stop'
 $item = Get-Item -LiteralPath $Source -ErrorAction Stop
 if (!($item -is [IO.FileInfo]) -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
     $item.Length % 512 -or $item.Length -lt 32MB -or $item.Length -gt 128GB) {
-    throw 'Select an offline raw FAT32 partition image (32 MiB to 128 GiB)'
+    throw 'Select an offline raw FAT32, NTFS or ext4 partition image (32 MiB to 128 GiB)'
 }
 Push-Location $PSScriptRoot
 try {

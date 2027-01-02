@@ -4,8 +4,6 @@
 
 extern crate alloc;
 
-use alloc::boxed::Box;
-use alloc::vec::Vec;
 use bootloader::bootinfo::MemoryRegionType;
 use bootloader::{entry_point, BootInfo};
 use core::panic::PanicInfo;
@@ -218,57 +216,7 @@ fn show_memory_panel(boot_info: &'static BootInfo, mapper: &OffsetPageTable) {
     show_translation(12, b"0xdeadbeef:", VirtAddr::new(0xdeadbeef), mapper);
 }
 
-/// Proves the heap works: allocate a Box and a Vec, use them, drop them.
-fn show_heap_demo() {
-    let boxed = Box::new(41u64);
-    let mut numbers: Vec<u64> = Vec::new();
-    for i in 1..=10 {
-        numbers.push(i);
-    }
-    let sum: u64 = numbers.iter().sum();
 
-    put_str(14, 54, b"-- HEAP (200 KB) --", CYAN);
-    put_str(15, 54, b"Box<u64>:", GRAY);
-    put_num(15, 64, *boxed + 1, WHITE);
-    put_str(16, 54, b"Vec sum:", GRAY);
-    put_num(16, 64, sum, WHITE);
-}
-
-async fn async_number() -> u32 {
-    42
-}
-
-/// A first task: awaits another async function and shows the result.
-async fn example_task() {
-    let number = async_number().await;
-    put_str(19, 54, b"-- ASYNC TASK --", CYAN);
-    put_str(20, 54, b"async result:", GRAY);
-    put_num(20, 68, number as u64, WHITE);
-}
-
-/// Demo threads: both loop forever and never yield. They only share the
-/// CPU because the timer interrupt preempts them.
-extern "C" fn thread_a() -> ! {
-    let mut n: u64 = 0;
-    put_str(24, 30, b"Thread A:", GRAY);
-    loop {
-        n += 1;
-        if n % 100_000 == 0 {
-            put_num(24, 40, n, CYAN);
-        }
-    }
-}
-
-extern "C" fn thread_b() -> ! {
-    let mut n: u64 = 0;
-    put_str(24, 55, b"Thread B:", GRAY);
-    loop {
-        n += 1;
-        if n % 100_000 == 0 {
-            put_num(24, 65, n, RED);
-        }
-    }
-}
 entry_point!(kernel_main);
 
 fn kernel_main(boot_info: &'static BootInfo) -> ! {

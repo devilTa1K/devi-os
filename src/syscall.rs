@@ -55,17 +55,6 @@ pub fn draw_panel() {
     put_str(11, 2, b"App A output:", GRAY);
 }
 
-/// Make a system call from a kernel thread.
-pub fn syscall(num: u64, arg: u64) -> u64 {
-    let ret: u64;
-    // SAFETY: int 0x80 enters our own handler, which preserves every
-    // register except rax and returns with iretq.
-    unsafe {
-        core::arch::asm!("int 0x80", inout("rax") num => ret, in("rdi") arg);
-    }
-    ret
-}
-
 /// Syscall entry. rax = number, rdi = argument. Saves the caller-saved
 /// registers, calls the Rust handler with (number, argument) and returns
 /// its result in rax. At entry rsp is 8 mod 16 (CPU frame is 40 bytes);
@@ -224,36 +213,6 @@ fn reject(ptr: u64) -> u64 {
     BADPTR_RESULT
 }
 
-/// SYS_LOG_READ: copy the newest audit records into the caller's buffer.
-/// rdi = pointer, rsi = length in bytes. The pointer is UNTRUSTED. The whole
-/// range must lie inside the caller's own writable stack page.
-fn log_read(ptr: u64, len: u64) -> u64 {
-    let (start, end) = match crate::scheduler::current_user_buffer() {
-        Some(r) => r,
-        None => return DENIED,
-    };
-    let rec = crate::audit::REC_SIZE as u64;
-    let stop = match ptr.checked_add(len) {
-        Some(s) => s,
-        None => return reject(ptr),
-    };
-    if len < rec || len > 4096 || ptr < start || stop > end {
-        return reject(ptr);
-    }
-    let copied = crate::audit::copy_to_user(ptr, (len / rec) as usize) as u64;
-    let ok = LOG_READS_OK.fetch_add(1, Ordering::Relaxed) + 1;
-    put_num(7, 14, ok, WHITE);
-    put_str(7, 2, b"Log reads ok:", GRAY);
-    copied
-}
-
-
-
-
-
-
-
-
 /// Counts '!' prints. Only the isolation proof apps (M and N) print one,
 /// and only if their marker was overwritten by another process.
 static ISO_BREACHES: AtomicU64 = AtomicU64::new(0);
@@ -261,40 +220,6 @@ static ISO_BREACHES: AtomicU64 = AtomicU64::new(0);
 
 /// Counts '?' prints from the shared-page control apps (P and Q). It SHOULD climb.
 static CONTROL_HITS: AtomicU64 = AtomicU64::new(0);
-
-
-/// SYS_WRITE: show text from the caller's own memory in the shell window.
-/// rdi = pointer, rsi = length (1..=64). The pointer is UNTRUSTED: the whole
-/// range must lie inside the caller's own two user pages. This is the first
-/// copy from user memory into the kernel.
-fn write_from_user(ptr: u64, len: u64) -> u64 {
-    let (start, end) = match crate::scheduler::current_user_region() {
-        Some(r) => r,
-        None => return DENIED,
-    };
-    let stop = match ptr.checked_add(len) {
-        Some(s) => s,
-        None => return reject(ptr),
-    };
-    if len == 0 || len > 64 || ptr < start || stop > end {
-        return reject(ptr);
-    }
-    let mut buf = [0u8; 64];
-    let n = len as usize;
-    crate::memory::with_user_access(|| {
-        for i in 0..n {
-            // SAFETY: the whole range was validated above to lie inside the
-            // caller's own mapped user pages, and we are inside the stac/clac
-            // window, so each byte read is valid.
-            buf[i] = unsafe { core::ptr::read_volatile((ptr as usize + i) as *const u8) };
-        }
-    });
-    crate::shell::program_out(crate::scheduler::current_id(), &buf[..n]);
-    OK
-}
-
-
-
 
 
 /// SYS_LOG_READ, checked against the thread's registered ranges: the buffer

@@ -421,9 +421,10 @@ fn smaptest() {
     out(b"read succeeded: SMAP OFF", RED);
 }
 
-/// Recurses without end, using about 300 bytes of stack per call.
+/// Bounded guard-page demo. The test stack is much smaller than 4096 frames.
 #[inline(never)]
 fn recurse(depth: u64) -> u64 {
+    if depth == 4096 { return depth; }
     let pad = [depth as u8; 256];
     core::hint::black_box(&pad);
     let r = recurse(depth + 1);

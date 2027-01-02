@@ -135,7 +135,7 @@ impl Desk {
 
     fn action(&mut self,b:usize)->Result<()> {
         if matches!(b,0|4|5) && !shell::operator_active(){return Err(b"Operator required");}
-        if matches!(b,4|5|7) && (self.confirm!=b || ticks()>self.until) {
+        if (b==4 || (!native() && matches!(b,5|7))) && (self.confirm!=b || ticks()>self.until) {
             self.confirm=b;
             self.until=ticks()+90;
             return Ok(());
@@ -199,7 +199,7 @@ pub fn click(u:i32,v:i32)->bool {
         if d.fat.running(){
             d.fat.cancel();
             BUSY.store(false,Relaxed);
-            d.text=String::from("Stopped. No new receipt published.");
+            d.text=String::from("Stopped. Completed exhibits are preserved.");
         }
         return false;
     }
@@ -214,12 +214,12 @@ pub fn draw(c:&mut Canvas,x:i32,y:i32){
     let d=DESK.lock();
     let busy=BUSY.load(Relaxed);
     c.text(x+28,y+111,b"FORENSICS   /   RECOVERY WORKBENCH",CYAN);
-    let label:&[u8]=if busy{b"BUSY"}else if native(){b"NATIVE FAT32"}else if ONLINE.load(Relaxed){b"HOST LINK"}else{b"LOCAL"};
+    let label:&[u8]=if busy{b"BUSY"}else if native(){b"NATIVE DFIR"}else if ONLINE.load(Relaxed){b"HOST LINK"}else{b"LOCAL"};
     c.text(x+769,y+111,label,DIM);
     c.round(x+24,y+147,890,255,10,CARD);
     c.fill(x+24,y+166,4,216,if busy{WARN}else{CYAN});
     let body=if native() && d.text.is_empty(){
-        "FAT32   /   Native recovery|Select FAT32 scan to inspect deleted root entries.|Source   /   raw partition snapshot, read only|Output   /   one verified exhibit per session||No host worker required. Contiguous files only."
+        "FAT32   /   NTFS   /   ext4|Scan for deleted entries or carve PNGs from free space.|Previous and Next browse results. Toggle selects individual files.|Queue all selects every result. Recover twice confirms the batch.|Scan and Carve PNG reset pending selections.|Source snapshot is read only. Completed exhibits remain on disk."
     }else if d.text.is_empty(){
         "Select an evidence source|Guest scan   /   Find a file removed in the latest shared commit.|Host scan    /   Inspect the image selected at launch.|Evidence     /   Browse live files, hex, SHA-256 and PCAP details.||Use Timeline for audit events and Alerts for triage."
     }else{d.text.as_str()};
@@ -227,7 +227,7 @@ pub fn draw(c:&mut Canvas,x:i32,y:i32){
         c.text(x+46,y+165+i as i32*33,&s.as_bytes()[..s.len().min(83)],
                match i {0=>CYAN,1|4|6=>DIM,_=>TEXT});
     }
-    let names=if native(){["FAT32 scan","","Previous","Next","Recover","","Verify","","","Stop"]}else{["Guest scan","Host scan","Previous","Next","Recover","Image disk","Verify","Transfer","Case report","Evidence"]};
+    let names=if native(){["Scan","Carve PNG","Previous","Next","Recover","Toggle","Verify","Queue all","Clear","Stop"]}else{["Guest scan","Host scan","Previous","Next","Recover","Image disk","Verify","Transfer","Case report","Evidence"]};
     for (i,name) in names.iter().enumerate(){
         if name.is_empty(){continue;}
         let u=x+24+178*(i%5) as i32;
@@ -236,6 +236,6 @@ pub fn draw(c:&mut Canvas,x:i32,y:i32){
         let label=if confirm {"Confirm"}else{*name};
         c.round(u,v,168,40,8,if confirm{WARN}else{CARD});
         c.text(u+84-label.len() as i32*5,v+11,label.as_bytes(),
-               if confirm{0x080f1c}else if busy{DIM}else{CYAN});
+               if confirm{0x080f1c}else if busy && !(native() && i==9){DIM}else{CYAN});
     }
 }

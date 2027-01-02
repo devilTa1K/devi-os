@@ -96,6 +96,30 @@ jobs:
             target/x86_64-deviltalk/debug/view.sha256
           if-no-files-found: error
           retention-days: 1
+  native:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-boot
+          path: target/x86_64-deviltalk/debug
+      - name: Test native readers, queue, carving and verified export
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 dosfstools mtools e2fsprogs ntfs-3g
+          python3 -u native_smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-screens
+          path: target/desktop-tests/*.png
+          if-no-files-found: ignore
+          retention-days: 7
   smoke:
     needs: build
     runs-on: ubuntu-24.04
@@ -112,8 +136,6 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-system-x86 dosfstools mtools
-      - name: Test standalone native FAT32 recovery
-        run: python3 -u native_smoke.py
       - name: Test external UDP and HTTP over QEMU NAT
         if: ${{ !cancelled() }}
         run: python3 -u integration_smoke.py --network-ci

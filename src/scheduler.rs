@@ -131,74 +131,6 @@ pub fn spawn(entry: extern "C" fn() -> !, caps: u32) {
     });
 }
 
-/// Create a user-mode (ring 3) thread from machine code in kernel memory
-/// at `start..end`. Returns false if it could not be set up.
-pub fn spawn_user(start: usize, end: usize, caps: u32) -> bool {
-    let len = end.wrapping_sub(start);
-    if len == 0 || len > USER_MAX_CODE {
-        return false;
-    }
-
-    let slot = NEXT_USER_SLOT.fetch_add(1, Ordering::Relaxed);
-    let base = USER_BASE + slot * USER_SLOT;
-
-    // Page 1: code. Page 2: stack. Both user-accessible.
-    if memory::map_user_page(base, true).is_err()
-        || memory::map_user_page(base + 0x1000, true).is_err()
-    {
-        return false;
-    }
-
-    // SAFETY: both pages were just mapped writable at `base`. We zero them
-    // first so no leftover kernel data leaks to the app, then copy the code.
-    unsafe {
-        memory::with_user_access(|| {
-            core::ptr::write_bytes(base as *mut u8, 0, 0x2000);
-        core::ptr::copy_nonoverlapping(start as *const u8, base as *mut u8, len);
-        });
-    }
-    let user_stack_top = base + 0x2000;
-
-    // W^X: the code page is readable and executable but not writable; the
-    // stack page is writable but not executable.
-    if memory::protect_user_page(base, false, true).is_err()
-        || memory::protect_user_page(base + 0x1000, true, false).is_err()
-    {
-        return false;
-    }
-
-    // This thread's own kernel stack (used by the CPU when it arrives from
-    // ring 3). It lives on the heap, which ring 3 cannot access.
-    let (kstack, top) = new_guarded_stack();
-    
-    let frame = top - 40;
-    let regs = frame - 15 * 8;
-
-    // SAFETY: both ranges lie inside the kernel stack we just allocated. We
-    // build a frame that makes the first iretq enter ring 3 at `base`.
-    unsafe {
-        let r = regs as *mut u64;
-        for i in 0..15 {
-            r.add(i).write(0);
-        }
-        let f = frame as *mut u64;
-        f.add(0).write(base); // RIP: start of the user code page
-        f.add(1).write(crate::gdt::user_code_selector() as u64); // CS (ring 3)
-        f.add(2).write(0x202); // RFLAGS: interrupts enabled, IOPL 0
-        f.add(3).write(user_stack_top); // RSP: top of the user stack page
-        f.add(4).write(crate::gdt::user_data_selector() as u64); // SS (ring 3)
-    }
-
-    interrupts::without_interrupts(|| {
-        if let Some(s) = SCHEDULER.lock().as_mut() {
-            s.threads.push(Thread { rsp: regs, caps, filter: crate::syscall::FILTER_ALL, cr3: 0, kstack_top: top, program: u8::MAX, dead: false, _stack: kstack });
-            crate::audit::record(crate::audit::START, (s.threads.len() - 1) as u8, caps as u64);
-            USER_BASES[s.threads.len() - 1].store(base, Ordering::Relaxed);
-        }
-    });
-    true
-}
-
 /// Called from the timer interrupt. Never blocks: if the scheduler is
 /// busy, we simply keep running the current thread.
 pub fn switch(current_rsp: u64) -> u64 {
@@ -302,26 +234,6 @@ pub fn narrow_filter(mask: u32) -> Option<u32> {
 
 
 
-/// One slot per thread: the base address of its user memory (0 = none).
-static USER_BASES: [AtomicU64; 250] = [const { AtomicU64::new(0) }; 250];
-
-/// The only user range the running thread may hand to the kernel as a
-/// writable buffer: its own stack page. Returns (start, end).
-pub fn current_user_buffer() -> Option<(u64, u64)> {
-    let id = match SCHEDULER.try_lock() {
-        Some(guard) => guard.as_ref().map(|s| s.current)?,
-        None => return None,
-    };
-    let base = USER_BASES.get(id)?.load(Ordering::Relaxed);
-    if base == 0 {
-        return None;
-    }
-    Some((base + 0x1000, base + 0x2000))
-}
-
-
-
-
 
 /// Start a user program in its own address space at a slot-based address.
 pub fn spawn_isolated(start: usize, end: usize, caps: u32) -> bool {
@@ -414,9 +326,6 @@ pub fn spawn_flat(
             }
             register_range(idx, 0, base, base + 0x1000, false);
             register_range(idx, 1, base + 0x1000, base + 0x2000, true);
-            if let Some(slot) = USER_BASES.get(idx) {
-                slot.store(base, Ordering::Relaxed);
-            }
         }
     });
     true
@@ -434,20 +343,6 @@ pub fn last_cr3() -> u64 {
     }
 }
 
-
-/// The whole user range of the running thread: its code page and its stack
-/// page. Reading from it is safe; writing is only allowed in the stack page.
-pub fn current_user_region() -> Option<(u64, u64)> {
-    let id = match SCHEDULER.try_lock() {
-        Some(guard) => guard.as_ref().map(|s| s.current)?,
-        None => return None,
-    };
-    let base = USER_BASES.get(id)?.load(Ordering::Relaxed);
-    if base == 0 {
-        return None;
-    }
-    Some((base, base + 0x2000))
-}
 
 const MAX_THREADS: usize = 250;
 const MAX_RANGES: usize = 6;
@@ -635,9 +530,6 @@ fn pool_push(stack: Box<[u8]>, top: u64) {
 fn clear_ranges(idx: usize) {
     for k in 0..MAX_RANGES {
         register_range(idx, k, 0, 0, false);
-    }
-    if let Some(b) = USER_BASES.get(idx) {
-        b.store(0, Ordering::Relaxed);
     }
 }
 

@@ -8,9 +8,9 @@ Start with [Windows setup and the QEMU checklist](TESTING.md). For a persistent 
 
 Try the [new desktop walkthrough](TESTING.md#try-the-new-desktop). For optional dynamic storage and networking, run `.\run-disk.ps1 -LargeFiles -Network`. The first conversion preserves V1. Later V1 and V2 writes are independent.
 
-## Phase 5.8 Standalone FAT32 recovery
+## Phase 5.9 Native recovery queue
 
-Use `.\\run-native.ps1 -Source .\\partition.img` with an offline FAT32 partition copy. Log in as operator and run `dfir`. The Rust guest scans deleted root entries and copies a selected contiguous file to a separate disk without a Python worker. [Native recovery instructions and limits](TESTING.md#standalone-fat32-recovery).
+Run `.\\run-native.ps1 -Source .\\partition.img`, sign in as operator and enter `dfir`. The Rust guest scans FAT32 directories, NTFS records and ext4 inodes, carves PNGs and verifies queued files on a separate output disk. [Supported layouts, controls and limits](TESTING.md#standalone-recovery).
 
 ## Phase 5.7 Graphical DFIR
 

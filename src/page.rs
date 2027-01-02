@@ -6,6 +6,7 @@ const CAP:usize=WIDTH*ROWS*PAGES;
 
 // Render markup as plain text. Ignore controls, tags and script/style bodies.
 // This is a preview, not an HTML DOM or a general character set decoder.
+#[cfg(test)]
 pub fn render(input:&[u8], output:&mut [u8;CAP])->usize {
     render_links(input,output,|_,_|{})
 }
